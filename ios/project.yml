@@ -1,0 +1,55 @@
+# Encore for iPhone, without its own local VPN, so a free Apple account can sign it.
+# with-route.yml adds the VPN, which needs a paid membership. Tools/prepare.sh picks one.
+name: Encore
+options:
+  deploymentTarget:
+    iOS: '27.0'
+configFiles:
+  Debug: Config.xcconfig
+  Release: Config.xcconfig
+settings:
+  base:
+    CODE_SIGN_STYLE: Automatic
+    SWIFT_VERSION: '5.0'
+    SWIFT_STRICT_CONCURRENCY: minimal
+    TARGETED_DEVICE_FAMILY: '1'
+    SUPPORTS_MACCATALYST: NO
+    ENABLE_DEBUG_DYLIB: NO
+    MARKETING_VERSION: '0.1'
+    CURRENT_PROJECT_VERSION: 1
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+    DEAD_CODE_STRIPPING: YES
+targets:
+  Encore:
+    type: application
+    platform: iOS
+    sources: [App, PhoneControl]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(ENCORE_BUNDLE_ID)
+        SWIFT_OBJC_BRIDGING_HEADER: PhoneControl/Bridge.h
+        LIBRARY_SEARCH_PATHS: $(inherited) $(SRCROOT)/build
+    info:
+      path: build/Encore-Info.plist
+      properties:
+        CFBundleDisplayName: Encore
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        NSLocalNetworkUsageDescription: Encore finds this iPhone's own control service. It doesn't connect to other devices.
+        NSBonjourServices: ["_remotepairing-pairable-host._tcp", "_remotepairing._tcp"]
+        BGTaskSchedulerPermittedIdentifiers: ["$(PRODUCT_BUNDLE_IDENTIFIER).pairing.*"]
+    dependencies:
+      - sdk: SystemConfiguration.framework
+      - sdk: Security.framework
+      - sdk: NetworkExtension.framework
+      - framework: build/libroamrun_device.a
+        embed: false
+schemes:
+  Encore:
+    build:
+      targets:
+        Encore: all

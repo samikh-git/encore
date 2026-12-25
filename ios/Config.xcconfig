@@ -1,0 +1,5 @@
+// Must be unique across Apple. Change it here if signing says it is taken.
+ENCORE_BUNDLE_ID = dev.encoreagent.phone
+// Your signing team goes in Local.xcconfig, which stays on this Mac:
+//   DEVELOPMENT_TEAM = XXXXXXXXXX
+#include? "Local.xcconfig"

@@ -1,0 +1,35 @@
+# Encore with its own local VPN. Needs a paid Apple developer membership.
+include: [project.yml]
+targets:
+  Encore:
+    entitlements:
+      path: build/Encore.entitlements
+      properties:
+        com.apple.developer.networking.networkextension: [packet-tunnel-provider]
+    dependencies:
+      - target: EncoreRoute
+        embed: true
+  EncoreRoute:
+    type: app-extension
+    platform: iOS
+    sources: [Route]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(ENCORE_BUNDLE_ID).route
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+    entitlements:
+      path: build/EncoreRoute.entitlements
+      properties:
+        com.apple.developer.networking.networkextension: [packet-tunnel-provider]
+    info:
+      path: build/EncoreRoute-Info.plist
+      properties:
+        CFBundleDisplayName: Encore Local
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.networkextension.packet-tunnel
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).PacketTunnelProvider
+    dependencies:
+      - sdk: NetworkExtension.framework
