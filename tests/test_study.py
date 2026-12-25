@@ -377,3 +377,27 @@ def test_a_note_about_no_app_is_left_to_the_check(tmp_path):
     note = "If a spoken request is only a fragment, ask one short question."
     memory, llm, changed = go(tmp_path, finish(add=[{"section": "How to", "note": note, "tasks": ["t4", "t5"]}]), log=TV)
     assert changed == 1 and len(llm.checked) == 1
+
+
+SUM = [said(1, "add 1 and 2 in Calculator", "text"), did(3, "Click Calculator", 'type "1+2"', "press RETURN", "done"),
+       said(100, "add 3 and 4 in Calculator", "text"), did(103, 'open_app "Calculator"', 'type "3+4"', "press RETURN", "done")]
+OPENS, LOST = 'Add in Calculator: open_app "Calculator", type the sum, press RETURN.', "Add in Calculator: type the sum, press RETURN."
+
+
+def test_a_rewrite_keeps_the_step_that_opens_the_app(tmp_path):
+    memory, llm, changed = go(tmp_path, finish(replace=[{"id": "n1", "note": LOST, "tasks": ["t1", "t2"]}]), log=SUM, notes=[("How to", OPENS)])
+    assert changed == 0 and memory.notes() == [("How to", OPENS)] and not hasattr(llm, "checked")
+    assert records(memory)[-1]["changes"][0]["result"] == "it lost the step that opens the app"
+    shorter = 'Add in Calculator: open_app "Calculator", type the whole sum, press RETURN.'
+    memory, _, changed = go(tmp_path, finish(replace=[{"id": "n1", "note": shorter, "tasks": ["t1", "t2"]}]), log=SUM)
+    assert changed == 1 and memory.notes() == [("How to", shorter)]
+
+
+def test_a_note_that_lost_it_earlier_is_pointed_out_until_it_is_back(tmp_path):
+    unproven(tmp_path, LOST, old=OPENS)
+    memory, llm, changed = go(tmp_path, finish(), log=SUM)
+    assert "CHECK: lost a step" in llm.asked[0] and changed == 0 and memory.notes() == [("How to", LOST)]
+    memory, _, changed = go(tmp_path, finish(replace=[{"id": "n1", "note": OPENS, "tasks": ["t1", "t2"]}]), log=SUM)
+    assert changed == 1 and memory.notes() == [("How to", OPENS)]
+    _, llm, _ = go(tmp_path, finish(), log=SUM)
+    assert "CHECK:" not in llm.asked[0].split("Scratchpad:")[0]
