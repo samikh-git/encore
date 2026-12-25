@@ -29,12 +29,13 @@ struct SettingsWindowView: View {
 
     // MARK: Model
 
-    private static let connections = [("deepseek", "Standard"), ("openai_realtime", "OpenAI Realtime")]
+    private static let connections = [("deepseek", "Standard"), ("openai_realtime", "OpenAI Realtime"), ("chatgpt", "ChatGPT plan")]
 
     private var connectionNote: String {
         let about: String
         switch vm.llmDialect {
         case "openai_realtime": about = "One open connection for voice and vision. Needs an OpenAI key and a Realtime model."
+        case "chatgpt": about = "Uses the ChatGPT subscription you already pay for."
         default: about = "Works with OpenRouter, vLLM and most other services."
         }
         let used = vm.modelForm.saved.connection
@@ -46,10 +47,14 @@ struct SettingsWindowView: View {
         PageRow(name: "Connection", note: connectionNote) {
             WordPicker(selection: Binding(get: { vm.llmDialect }, set: { vm.pickConnection($0) }), options: Self.connections)
         }
-        PageRow(name: "Address") { LineField(prompt: ModelForm.usualAddress(vm.llmDialect), text: $vm.llmBaseURL) }
-        PageRow(name: "Model") { LineField(prompt: "Must be able to read images", text: $vm.llmModel) }
-        PageRow(name: "API key", note: "Kept on this Mac, in a file only your account can read.") {
-            keyField(saved: vm.hasSavedLLMToken && vm.modelForm.keyFits(vm.llmBaseURL), text: $vm.llmTokenInput) { vm.applyConfig(clearLLMToken: true) }
+        if vm.llmDialect == "chatgpt" {
+            ChatGPTRows(vm: vm)
+        } else {
+            PageRow(name: "Address") { LineField(prompt: ModelForm.usualAddress(vm.llmDialect), text: $vm.llmBaseURL) }
+            PageRow(name: "Model") { LineField(prompt: "Must be able to read images", text: $vm.llmModel) }
+            PageRow(name: "API key", note: "Kept on this Mac, in a file only your account can read.") {
+                keyField(saved: vm.hasSavedLLMToken && vm.modelForm.keyFits(vm.llmBaseURL), text: $vm.llmTokenInput) { vm.applyConfig(clearLLMToken: true) }
+            }
         }
         saveRow
     }

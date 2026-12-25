@@ -321,6 +321,8 @@ final class MiniSkydiveViewModel: ObservableObject {
         session.screenCapture.updateCaptureQuality(maxEdge: cfg.captureMaxEdge, jpegQuality: cfg.captureJpegQuality)
     }
 
+    var agentURL: URL { parsedWSURL }
+
     private var backendHTTPBase: URL {
         var comps = URLComponents(url: parsedWSURL, resolvingAgainstBaseURL: false) ?? URLComponents()
         comps.scheme = (comps.scheme == "wss") ? "https" : "http"
@@ -407,7 +409,7 @@ final class MiniSkydiveViewModel: ObservableObject {
         // A key belongs to the address it was entered for, so it is never sent to a new one.
         if llmBaseURL.isEmpty { llmBaseURL = ModelForm.usualAddress(llmDialect) }
         if llmModel.isEmpty, !clearLLMToken {
-            configBanner = "Not saved. Enter a model first."
+            configBanner = llmDialect == "chatgpt" ? "Not saved. Sign in to ChatGPT first." : "Not saved. Enter a model first."
             return
         }
         let oldASR = defaults.string(forKey: "ms.saved.asrEndpoint") ?? appliedASREndpoint

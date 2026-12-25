@@ -17,10 +17,13 @@ import os
 import time
 from urllib.parse import urlsplit
 import uuid
+from contextlib import aclosing
 from dataclasses import dataclass, field
 from typing import Any, AsyncIterator, Protocol
 
 import httpx
+
+from encore import chatgpt
 
 from ..config import LLMConfig, sanitize_api_token, sanitize_ascii_field
 
@@ -186,6 +189,21 @@ class UnifiedDualModeLLM:
         base = sanitize_ascii_field(self.cfg.base_url).rstrip("/")
         return f"{base}/chat/completions"
 
+    def _on_chatgpt_plan(self) -> bool:
+        """The user's own ChatGPT plan. It has its own address and sign-in: the saved address and key are not used."""
+        return (self.cfg.dialect or "").strip().lower() == chatgpt.DIALECT
+
+    async def _ask_chatgpt(self, messages: list[dict[str, Any]], effort: str) -> LLMCallResult:
+        t0, text, usage = time.perf_counter(), "", {}
+        async with aclosing(chatgpt.answer(self._client, self.cfg.model, messages, effort=effort)) as pieces:
+            async for kind, value in pieces:
+                if kind == "text":
+                    text += value
+                else:
+                    usage = value
+        self.last_usage = usage
+        return LLMCallResult(content=text.strip(), elapsed_ms=(time.perf_counter() - t0) * 1000.0, usage=usage)
+
     def _is_openrouter(self) -> bool:
         return (urlsplit(self.cfg.base_url or "").hostname or "").lower() == "openrouter.ai"
 
@@ -242,10 +260,20 @@ class UnifiedDualModeLLM:
         return payload
 
     async def stream_fast_action(self, messages: list[dict[str, Any]]) -> AsyncIterator[str]:
-        await self._ensure_dedup_probe()
         self.last_usage = {}
         self.last_ttft_ms = None
         t0 = time.perf_counter()
+        if self._on_chatgpt_plan():
+            async with aclosing(chatgpt.answer(self._client, self.cfg.model, messages)) as pieces:
+                async for kind, value in pieces:
+                    if kind == "usage":
+                        self.last_usage = value
+                    elif value:
+                        if self.last_ttft_ms is None:
+                            self.last_ttft_ms = (time.perf_counter() - t0) * 1000.0
+                        yield value
+            return
+        await self._ensure_dedup_probe()
 
         force_keys: set[str] | None = None
         for attempt in range(3):
@@ -303,6 +331,8 @@ class UnifiedDualModeLLM:
                 raise
 
     async def reflect_low_thinking(self, messages: list[dict[str, Any]]) -> LLMCallResult:
+        if self._on_chatgpt_plan():
+            return await self._ask_chatgpt(messages, self.cfg.reflect_reasoning_effort)
         await self._ensure_dedup_probe()
         t0 = time.perf_counter()
         force_keys: set[str] | None = None
@@ -374,6 +404,12 @@ class UnifiedDualModeLLM:
 
     async def ask_json(self, messages: list[dict[str, Any]], *, max_tokens: int = 6000) -> str:
         """One question with a JSON answer, outside any task. Used for Encore's memory and the second safety check."""
+        if self._on_chatgpt_plan():
+            self.last_finish = ""
+            reply = await self._ask_chatgpt(messages, self.cfg.reflect_reasoning_effort)
+            self.last_finish = "stop"
+            return reply.content
+
         from encore.realtime import ask_once
 
         from .realtime_bridge import build_realtime_endpoint, resolve_realtime_provider, resolve_ws_proxy
@@ -401,6 +437,8 @@ class UnifiedDualModeLLM:
         warms BOTH the fast (`chat`) and slow (`thinking/low`) prefix trees so the next fast AND
         slow calls both hit 100% of the rolled-over KV cache immediately.
         """
+        if self._on_chatgpt_plan():
+            return 0.0  # it would spend the user's allowance on nothing
         import asyncio
 
         await self._ensure_dedup_probe()
@@ -432,6 +470,8 @@ class UnifiedDualModeLLM:
 
     async def detect_max_model_len(self) -> int | None:
         """Query OpenAI-compatible `/v1/models` to read deployed server `max_model_len` (best-effort)."""
+        if self._on_chatgpt_plan():
+            return None
         try:
             url = f"{self.cfg.base_url.rstrip('/')}/models"
             resp = await self._client.get(url, headers=self._headers(), timeout=3.0)

@@ -37,6 +37,8 @@ public struct ModelForm: Sendable {
         drafts[shown.connection] = shown
         if let draft = drafts[connection] { return draft }
         if connection == saved.connection { return saved }
+        // The ChatGPT plan has its own address. Keeping the saved one keeps its key usable when you switch back.
+        if connection == "chatgpt" { return ModelChoice(connection: connection, address: saved.address, model: "") }
         return ModelChoice(connection: connection, address: Self.usualAddress(connection), model: Self.usualModel(connection))
     }
 

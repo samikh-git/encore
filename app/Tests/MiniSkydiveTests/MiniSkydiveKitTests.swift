@@ -302,6 +302,21 @@ struct MiniSkydiveKitTests {
         #expect(form.saved == mine)
     }
 
+    @Test("Moving to the ChatGPT plan and back keeps the saved key usable")
+    func chatGPTPlan() throws {
+        let mine = ModelChoice(connection: "deepseek", address: "https://openrouter.ai/api/v1", model: "deepseek/some-model")
+        var form = ModelForm(saved: mine)
+        let plan = form.pick("chatgpt", leaving: mine)
+        #expect(plan == ModelChoice(connection: "chatgpt", address: mine.address, model: "") && form.keyFits(plan.address))
+        #expect(form.pick("deepseek", leaving: plan) == mine)
+
+        let account = try #require(ChatGPTAccount(["state": "ready", "email": "me@example.com",
+                                                   "models": [["id": "quick", "name": "Quick"], ["name": "no id"], ["id": "big"]]]))
+        #expect(account.models.map(\.name) == ["Quick", "big"])
+        #expect(account.model(keeping: "big") == "big" && account.model(keeping: "deepseek/some-model") == "quick")
+        #expect(ChatGPTAccount(["state": "ready"])?.model(keeping: "x") == "" && ChatGPTAccount(["state": "odd"]) == nil)
+    }
+
     @Test("Pick mode reads a screen, and only Do it runs something")
     func pickScreens() {
         let raw: [String: Any] = ["screen": 7, "view": "suggest", "title": "Mail", "none": "None of these", "typed": "",

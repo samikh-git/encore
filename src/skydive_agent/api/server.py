@@ -36,6 +36,7 @@ from ..agent.runtime import SkyDiveRuntime
 from encore.runtime import EncoreRuntime
 from ..config import AppConfig, sanitize_ascii_field
 from ..context.history_store import HistoryStore
+from encore.chatgpt import SignIn
 from ..llm.realtime_bridge import resolve_realtime_provider
 from .console_ui import CONSOLE_HTML
 from .security import LocalOriginGuard
@@ -207,6 +208,8 @@ def create_app(
         except Exception as exc:
             print(f"[ASR] Startup prewarm warning: {exc}", flush=True)
 
+    chatgpt_sign_in = SignIn()
+
     async def health(req: Request) -> JSONResponse:
         if access is not None:
             seen = {k.lower(): v for k, v in req.headers.items()}
@@ -343,6 +346,14 @@ def create_app(
         if rt.cfg.asr.mode.strip().lower() == "local" and hasattr(rt.asr, "prewarm"):
             asyncio.create_task(_safe_prewarm(rt.asr))
         return await get_config(req)
+
+    async def chatgpt_account(req: Request) -> JSONResponse:
+        """GET: how the sign-in stands. POST: opens OpenAI's page. DELETE: signs out."""
+        if req.method == "POST":
+            chatgpt_sign_in.start()
+        elif req.method == "DELETE":
+            await asyncio.to_thread(chatgpt_sign_in.forget)
+        return JSONResponse(chatgpt_sign_in.status())
 
     async def list_sessions(_req: Request) -> JSONResponse:
         return JSONResponse({"sessions": sessions.list_sessions(), "count": sessions.active_count()})
@@ -654,6 +665,7 @@ def create_app(
             Route("/v1/device/screenshot.jpg", device_screenshot, methods=["GET"]),
             Route("/v1/config", get_config, methods=["GET"]),
             Route("/v1/config", update_config, methods=["POST"]),
+            Route("/v1/chatgpt", chatgpt_account, methods=["GET", "POST", "DELETE"]),
             Route("/v1/sessions", list_sessions, methods=["GET"]),
             Route("/v1/sessions/{session_id}", delete_session, methods=["DELETE"]),
             Route("/v1/context", context_stats, methods=["GET"]),
