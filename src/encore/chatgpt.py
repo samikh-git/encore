@@ -47,6 +47,10 @@ class Problem(RuntimeError):
     """Something to tell the user in a sentence. Never holds a token."""
 
 
+class Refused(Problem):
+    """OpenAI took the user's OK but not the code that came with it."""
+
+
 class Cancelled(Exception):
     pass
 
@@ -172,7 +176,17 @@ def _models(http: httpx.Client, token: str) -> list[dict[str, str]]:
 
 
 def sign_in(open_browser: Callable[[str], Any], stop: threading.Event) -> None:
-    """Blocks until the user is done in the browser. Raises Problem with what to tell them."""
+    """Blocks until the user is done in the browser. Raises Problem with what to tell them.
+
+    A refused code gets one fresh try with the same registration, as in OpenAI's own example.
+    """
+    try:
+        _sign_in(open_browser, stop)
+    except Refused:
+        _sign_in(open_browser, stop)
+
+
+def _sign_in(open_browser: Callable[[str], Any], stop: threading.Event) -> None:
     with _only_one():
         account = load()
         account.setdefault("ext_agent_host_id", f"urn:uuid:{uuid.uuid4()}")
@@ -215,7 +229,11 @@ def sign_in(open_browser: Callable[[str], Any], stop: threading.Event) -> None:
                 "grant_type": "authorization_code", "client_id": client_id, "code": got["code"],
                 "code_verifier": verifier, "redirect_uri": redirect, "resource": API})
             if r.status_code != 200:
-                raise Problem(f"OpenAI refused the sign-in ({': '.join(filter(None, _error(r))) or r.status_code}). {NEEDS_PLAN}")
+                code, why = _error(r)
+                if code == "invalid_grant":  # it gives no reason, and answers a wrong code and a wrong plan alike
+                    raise Refused("OpenAI refused the sign-in without saying why. It does this for accounts that can't share "
+                                  f"their plan, such as free ones. {NEEDS_PLAN} If you have one, try again.")
+                raise Problem(f"OpenAI could not finish the sign-in ({code or r.status_code} {why}".strip() + ").")
             tokens = r.json()
             claims = _check_id_token(str(tokens.get("id_token") or ""), client_id, nonce)
             if account.get("subject") not in (None, claims["sub"]):

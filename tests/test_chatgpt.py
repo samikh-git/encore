@@ -169,7 +169,8 @@ def test_a_second_sign_in_reuses_the_registration(ai):
     ({}, "&error=access_denied", "said no"),
     ({}, "&client_id=oaiapp_1&iss=https://evil.example", "wrong service"),
     ({"scope": "openid"}, "&client_id=oaiapp_1", "Go, Plus, Pro or Business"),
-    ({"refuse_grant": "invalid_grant"}, "&client_id=oaiapp_1", "because.*Go, Plus, Pro or Business"),
+    ({"refuse_grant": "invalid_grant"}, "&client_id=oaiapp_1", "without saying why.*Go, Plus, Pro or Business"),
+    ({"refuse_grant": "server_error"}, "&client_id=oaiapp_1", "server_error because"),
     ({"refuse_models": 403}, "&client_id=oaiapp_1", "Go, Plus, Pro or Business"),
 ])
 def test_a_sign_in_that_goes_wrong_is_explained_and_not_used(ai, change, extra, says):
@@ -187,6 +188,19 @@ def test_a_refused_sign_in_keeps_the_registration_for_the_retry(ai):
     ai.refuse_grant = None
     ai.sign_in("")
     assert ai.ask["client_id"] == "oaiapp_1"
+
+
+def test_a_refused_code_gets_one_fresh_try_with_the_same_registration(ai):
+    ai.refuse_grant, asked = "invalid_grant", []
+    visit = ai.browser()
+
+    def browser(url):
+        if asked:
+            ai.refuse_grant = None
+        visit(url)
+        asked.append(ai.ask["client_id"])
+    chatgpt.sign_in(browser, threading.Event())
+    assert asked == ["dynamic_agent_client", "oaiapp_1"] and chatgpt.SignIn().status()["state"] == "ready"
 
 
 def test_signing_in_never_holds_encore_up_and_a_second_press_starts_over(ai):
