@@ -1,4 +1,4 @@
-# Modified by the Encore project (2026-12-25): screenshot limits.
+# Modified by the Encore project (2026-12-25): screenshot limits, a limit on repeated clicks.
 """7x24 always-on streaming runtime with:
 a) No-CoT fast streaming model -> actions execute IMMEDIATELY line-by-line while tokens are still streaming.
 b) Post-action low-thinking model -> strict JSON deciding `task_completed`, `should_continue`, and `next_action_plan`.
@@ -1279,6 +1279,8 @@ class SkyDiveRuntime:
                         if cmd.verb == "say" and str(cmd.args.get("text", "")).strip():
                             await self._emit("assistant.reply", step=step, source="fast", text=str(cmd.args["text"]).strip())
 
+                if (new_answer := getattr(self.executor, "new_answer", None)) is not None:
+                    new_answer()
                 worker = asyncio.create_task(executor_worker())
                 try:
                     if step == 1 and instant_clear:

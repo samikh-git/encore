@@ -94,6 +94,15 @@ class ElementSource:
         """Only the front app and the focused field. Quick enough to run before every action."""
         return self.snapshot()
 
+    def keys_go_to(self) -> tuple[int, str] | None:
+        """Process id (0 if unknown) and name of the app that gets the keys."""
+        scene = self.front()
+        return (0, scene.app) if scene and scene.app else None
+
+    def app_at(self, px: float, py: float) -> tuple[int, str] | None:
+        """The app whose window is under this point. None for the Dock, the menu bar, or when unknown."""
+        return None
+
     def find(self, role: str, label: str, near: tuple[float, float], path: tuple[str, ...] = ()) -> UIElement | None:
         scene = self.snapshot()
         return best_match(scene.elements, role, label, near, path) if scene else None
@@ -135,6 +144,20 @@ class MacElementSource(ElementSource):
         """Asks macOS directly, so menus, the Dock and overlapping windows count too."""
         return self._safely(lambda AS: self._hit(AS, AS.AXUIElementCreateSystemWide(), px, py))
 
+    def keys_go_to(self) -> tuple[int, str] | None:
+        return self._safely(lambda AS: self._front_app())
+
+    def app_at(self, px: float, py: float) -> tuple[int, str] | None:
+        def look(AS):
+            ox, oy, dw, dh = self._bounds()
+            err, ref = AS.AXUIElementCopyElementAtPosition(AS.AXUIElementCreateSystemWide(), ox + px * dw, oy + py * dh, None)
+            if err != 0 or ref is None:
+                return None
+            # A web page can be another process than its browser, so ask the window first.
+            err, pid = AS.AXUIElementGetPid(self._attr(AS, ref, "AXWindow") or ref, None)
+            return next((app for app in self._window_owners() if app[0] == pid), None) if err == 0 else None
+        return self._safely(look)
+
     def find(self, role: str, label: str, near: tuple[float, float], path: tuple[str, ...] = ()) -> UIElement | None:
         def search(AS):
             front = self._front_app()
@@ -172,18 +195,22 @@ class MacElementSource(ElementSource):
 
         return get_macos_logical_bounds()
 
+    @classmethod
+    def _front_app(cls) -> tuple[int, str] | None:
+        return next(cls._window_owners(), None)
+
     @staticmethod
-    def _front_app() -> tuple[int, str] | None:
+    def _window_owners():
+        """Apps with an ordinary window on screen, front to back. QuartzActionExecutor.frontPid follows the same rule."""
         import Quartz
 
         rows = Quartz.CGWindowListCopyWindowInfo(
             Quartz.kCGWindowListOptionOnScreenOnly | Quartz.kCGWindowListExcludeDesktopElements,
             Quartz.kCGNullWindowID,
         ) or []
-        for row in rows:  # front to back
+        for row in rows:
             if row.get("kCGWindowLayer") == 0 and (row.get("kCGWindowAlpha") or 0) > 0:
-                return int(row["kCGWindowOwnerPID"]), str(row.get("kCGWindowOwnerName") or "")
-        return None
+                yield int(row["kCGWindowOwnerPID"]), str(row.get("kCGWindowOwnerName") or "")
 
     @staticmethod
     def _secure_input() -> bool:

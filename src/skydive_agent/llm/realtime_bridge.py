@@ -1,3 +1,4 @@
+# Modified by the Encore project (2026-12-25): OpenAI's current Realtime format, safety checks know the request, clear errors.
 """Full-Duplex Realtime WebSocket Bridge for OpenAI Realtime API & Google Gemini Live API.
 
 Runs completely side-by-side with the default `SkyDiveRuntime` HTTP Dual-Mode VLM engine
@@ -25,6 +26,10 @@ from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 from ..actions.parser import match_instant_clear, parse_action_line
 from ..config import LLMConfig, sanitize_api_token, sanitize_ascii_field
 from ..types import ActionCommand, ActionResult, ScreenFrame
+
+
+OPENAI_MODEL = "gpt-realtime-2.1-mini"  # reads images and is the cheaper one
+HEARD_WAIT_S = 3.0  # how long spoken words may take to arrive as text before an action goes on without them
 
 
 def resolve_realtime_provider(cfg: LLMConfig) -> str | None:
@@ -95,7 +100,7 @@ def build_realtime_endpoint(cfg: LLMConfig, provider: str) -> tuple[str, dict[st
     raw_url = sanitize_ascii_field(cfg.base_url).rstrip("/")
     model = sanitize_ascii_field(cfg.model)
     if model in ("", "your-vision-model"):
-        model = "gemini-2.0-flash-live-001" if provider == "gemini_live" else "gpt-4o-realtime-preview"
+        model = "gemini-2.0-flash-live-001" if provider == "gemini_live" else OPENAI_MODEL
     token = sanitize_api_token(cfg.api_key())
 
     if provider == "gemini_live":
@@ -138,10 +143,20 @@ def build_realtime_endpoint(cfg: LLMConfig, provider: str) -> tuple[str, dict[st
     if model and "model" not in q:
         q["model"] = model
     final_url = urlunparse(parsed._replace(query=urlencode(q)))
-    headers = {"OpenAI-Beta": "realtime=v1"}
+    headers = {}  # the old "OpenAI-Beta" format was switched off in May 2026
     if token:
         headers["Authorization"] = f"Bearer {token}"
     return final_url, headers
+
+
+def _connection_problem(status: int | None) -> str:
+    if status in (401, 403):
+        return "The service refused the API key. Check it in Settings, Model."
+    if status in (400, 404):
+        return "The service doesn't know this model or address. Check both in Settings, Model."
+    if status == 429:
+        return "The service says the limit or the credit of this key is used up."
+    return "Could not reach the realtime service."
 
 
 def build_realtime_system_prompt() -> str:
@@ -240,7 +255,18 @@ class RealtimeSessionBridge:
         on_task_open: Callable[[str], Awaitable[None]],
         on_task_close: Callable[[str, str], Awaitable[None]],
         pcm24_to_16k: Callable[[bytes], bytes],
+        on_request: Callable[[str | None], None] = lambda text: None,
+        extra_instructions: Callable[[], str] = lambda: "",
     ) -> None:
+        self._on_request = on_request  # what the user asked for; None when nothing was understood
+        self._extra_instructions = extra_instructions
+        self._problem = ""  # why the last connection failed, in words for the user
+        self._response_id: str | None = None
+        self._voice_turn = False
+        self._heard = asyncio.Event()
+        self._acting: asyncio.Task[ActionResult] | None = None
+        self._turn_frame: ScreenFrame | None = None
+        self._turn_errors: list[str] = []
         self._get_cfg = cfg_getter
         self._get_coord_space = coord_space_getter
         self._get_max_steps = max_steps_getter
@@ -318,11 +344,13 @@ class RealtimeSessionBridge:
         self._conn_sig = sig
         self._openai_supports_image = True
         self._ready.clear()
+        self._problem = ""
         self._conn_task = asyncio.create_task(self._connection_loop(prov, sig))
         try:
             await asyncio.wait_for(self._ready.wait(), timeout=8.0)
-            return self._ws is not None
+            return self._ws is not None and not self._problem
         except TimeoutError:
+            self._problem = self._problem or "The service did not answer."
             return False
 
     async def _teardown_socket(self) -> None:
@@ -365,6 +393,7 @@ class RealtimeSessionBridge:
         self._turn_saw_terminal = False
         self._turn_any_cmd = False
         self._turn_cancelled = False
+        self._turn_errors = []
         self._turn_t0 = time.perf_counter()
         self.last_ttft_ms = None
         if reset_steps:
@@ -378,9 +407,15 @@ class RealtimeSessionBridge:
                 self._exec_queue.get_nowait()
             except asyncio.QueueEmpty:
                 break
-        if self.provider == "openai_realtime" and self._ws is not None:
-            await self._ws_send({"type": "response.cancel"})
+        acting = self._acting
+        if acting is not None and not acting.done():
+            acting.cancel()  # also while a message is announced but not sent yet
+        # Speaking makes the service stop its own answer, and clearing the audio would lose the first words.
+        if self.provider == "openai_realtime" and self._ws is not None and reason != "barge_in":
+            if self._response_id is not None:
+                await self._ws_send({"type": "response.cancel", "response_id": self._response_id})
             await self._ws_send({"type": "input_audio_buffer.clear"})
+        self._response_id = None
         if self._active_turn_opened_task:
             self._active_turn_opened_task = False
             await self._close_task("cancelled", reason)
@@ -469,17 +504,24 @@ class RealtimeSessionBridge:
             await self._emit(
                 "error",
                 code="realtime",
-                message=f"Could not connect to {self.active_provider()} WebSocket endpoint.",
+                message=self._problem or "Could not connect to the realtime service.",
             )
             return False
 
         await self.cancel_current(reason="superseded_by_new_input")
         self._reset_turn_state(reset_steps=True)
         self._active_turn_opened_task = True
+        self._voice_turn = False
         await self._open_task(goal)
+        self._on_request(goal)
         await self._set_label("Working", "Action")
 
-        frame = self._get_latest_frame()
+        # Without Live no pictures come in by themselves, so the last one can be old.
+        last = self._get_latest_frame()
+        frame = await self._capture_fresh(last.seq + 1 if last else 1) or self._get_latest_frame()
+        if self._turn_cancelled:
+            return False
+        self._turn_frame = frame
         if self.provider == "openai_realtime":
             self._last_openai_goal = goal
             content_parts: list[dict[str, Any]] = []
@@ -495,7 +537,7 @@ class RealtimeSessionBridge:
                     "item": {"type": "message", "role": "user", "content": content_parts},
                 }
             )
-            await self._ws_send({"type": "response.create", "response": {"modalities": ["text"]}})
+            await self._ws_send({"type": "response.create", "response": {"output_modalities": ["text"]}})
             return True
 
         # Gemini Live `clientContent`
@@ -558,13 +600,40 @@ class RealtimeSessionBridge:
             elif verb not in _NON_GUI_VERBS:
                 self._turn_acted_gui = True
 
+            if self._voice_turn and verb != "noop":
+                try:
+                    await asyncio.wait_for(self._heard.wait(), HEARD_WAIT_S)
+                except TimeoutError:
+                    self._on_request(None)
+                if self._turn_cancelled:
+                    continue
+
             if not self._active_turn_opened_task and verb != "noop":
                 self._active_turn_opened_task = True
                 await self._open_task("Realtime voice command")
 
-            frame = self._get_latest_frame()
+            frame = self._turn_frame or self._get_latest_frame()
             mapped_cmd = _convert_norm1000_cmd_to_session_space(parsed, frame, self._get_coord_space())
-            await self._execute_action(mapped_cmd, frame)
+            self._acting = asyncio.ensure_future(self._execute_action(mapped_cmd, frame))
+            try:
+                result = await self._acting
+            except asyncio.CancelledError:
+                me = asyncio.current_task()
+                if me is not None and me.cancelling():  # the connection is closing, not only this action
+                    self._acting.cancel()
+                    raise
+                continue
+            except Exception as exc:
+                self._turn_errors.append(f"{raw_line[:80]}: {str(exc)[:160]}")
+                continue
+            finally:
+                self._acting = None
+            error = getattr(result, "error", None)
+            if error and error.startswith("declined"):
+                await self.cancel_current(reason="declined")  # a "no" ends the task
+                await self._set_label("Listening", None)
+            elif error:
+                self._turn_errors.append(f"{raw_line[:80]}: {error[:160]}")
 
     async def _on_turn_finished(self) -> None:
         if self._turn_cancelled:
@@ -587,10 +656,12 @@ class RealtimeSessionBridge:
             next_frame = fresh or self._get_latest_frame()
             if self._turn_cancelled:
                 return
+            failed = "".join(f" NOT DONE: {e}." for e in self._turn_errors)
             self._reset_turn_state(reset_steps=False)
+            self._turn_frame = next_frame
             await self._set_label("Working", "Action")
             cont_prompt = (
-                f"[Step {self._step_count}/{max_steps} executed. Inspect the updated screen above: "
+                f"[Step {self._step_count}/{max_steps} executed.{failed} Inspect the updated screen above: "
                 'emit the next required action line(s), or `done "completed"` if the goal is achieved.]'
             )
             if self.provider == "openai_realtime":
@@ -605,7 +676,7 @@ class RealtimeSessionBridge:
                         },
                     }
                 )
-                await self._ws_send({"type": "response.create", "response": {"modalities": ["text"]}})
+                await self._ws_send({"type": "response.create", "response": {"output_modalities": ["text"]}})
             elif self.provider == "gemini_live":
                 parts: list[dict[str, Any]] = []
                 if next_frame is not None:
@@ -651,22 +722,31 @@ class RealtimeSessionBridge:
                             {
                                 "type": "session.update",
                                 "session": {
-                                    "modalities": ["text"],
-                                    "instructions": build_realtime_system_prompt(),
-                                    "input_audio_format": "pcm16",
-                                    "input_audio_transcription": {"model": "gpt-4o-mini-transcribe"},
-                                    "turn_detection": {
-                                        "type": "server_vad",
-                                        "threshold": 0.55,
-                                        "prefix_padding_ms": 250,
-                                        "silence_duration_ms": 450,
+                                    "type": "realtime",
+                                    "output_modalities": ["text"],
+                                    "instructions": build_realtime_system_prompt() + self._extra_instructions(),
+                                    "audio": {
+                                        "input": {
+                                            "format": {"type": "audio/pcm", "rate": 24000},
+                                            "transcription": {"model": "gpt-transcribe"},
+                                            "turn_detection": {
+                                                "type": "server_vad",
+                                                "threshold": 0.55,
+                                                "prefix_padding_ms": 250,
+                                                "silence_duration_ms": 450,
+                                            },
+                                        }
                                     },
-                                    "temperature": 0.6,
+                                    # Old screenshots would otherwise be paid for again at every step.
+                                    "truncation": {
+                                        "type": "retention_ratio",
+                                        "retention_ratio": 0.5,
+                                        "token_limits": {"post_instructions": 16000},
+                                    },
                                 },
                             }
                         )
-                        self._ready.set()
-                        await self._consume_openai_realtime(ws)
+                        await self._consume_openai_realtime(ws)  # ready once the service accepts these settings
                     else:
                         raw_model = sanitize_ascii_field(cfg.model) or "gemini-2.0-flash-live-001"
                         model_path = raw_model if raw_model.startswith("models/") else f"models/{raw_model}"
@@ -677,7 +757,7 @@ class RealtimeSessionBridge:
                                 "temperature": 0.2,
                             },
                             "systemInstruction": {
-                                "parts": [{"text": build_realtime_system_prompt()}],
+                                "parts": [{"text": build_realtime_system_prompt() + self._extra_instructions()}],
                             },
                             "inputAudioTranscription": {},
                             "contextWindowCompression": {"slidingWindow": {}},
@@ -688,11 +768,21 @@ class RealtimeSessionBridge:
                             setup_obj["sessionResumption"] = {}
                         await self._ws_send({"setup": setup_obj})
                         await self._consume_gemini_live(ws)
+                if self._problem:
+                    self._ready.set()
+                    break
+                await asyncio.sleep(1.0)  # closed by the service, as it does after an hour
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
-                print(f"[REALTIME:{provider}] Connection error: {exc}", flush=True)
+                status = getattr(getattr(exc, "response", None), "status_code", None)
+                # Not the error itself: Gemini's address has the key in it.
+                print(f"[REALTIME:{provider}] Connection error: {type(exc).__name__} {status or ''}", flush=True)
                 self._ws = None
+                self._problem = _connection_problem(status)
+                if status is not None and 400 <= status < 500 and status != 429:
+                    self._ready.set()
+                    break  # trying again can't help
                 self._ready.set()  # unblock waiters cleanly on fatal auth/connect failure
                 if self._closed:
                     break
@@ -707,27 +797,51 @@ class RealtimeSessionBridge:
             ev = json.loads(raw)
             etype = str(ev.get("type") or "")
 
-            if etype == "input_audio_buffer.speech_started":
+            if etype == "session.updated":
+                self._problem = ""
+                self._ready.set()
+            elif etype == "response.created":
+                if not self._turn_cancelled:
+                    self._response_id = str((ev.get("response") or {}).get("id") or "")
+            elif etype == "input_audio_buffer.speech_started":
+                self._voice_turn = True
+                self._heard.clear()
                 await self.cancel_current(reason="barge_in")
                 self._reset_turn_state(reset_steps=True)
                 await self._emit("live.activity", who="user", active=True)
                 await self._set_label("Listening", None)
-                await self._attach_openai_screen_item_if_needed(self._get_latest_frame(), force=False)
+                self._turn_frame = self._get_latest_frame() or await self._capture_fresh(1)
+                await self._attach_openai_screen_item_if_needed(self._turn_frame, force=False)
             elif etype == "input_audio_buffer.speech_stopped":
                 await self._emit("live.activity", who="user", active=False)
                 self._turn_t0 = time.perf_counter()
             elif etype == "conversation.item.input_audio_transcription.completed":
                 tr = str(ev.get("transcript") or "").strip()
+                if self._voice_turn:
+                    self._on_request(tr or None)
+                    self._heard.set()
                 if tr:
                     await self._emit("live.transcript", role="user", text=tr, final=True)
                     if not self._active_turn_opened_task:
                         self._active_turn_opened_task = True
                         await self._open_task(tr)
-            elif etype in ("response.text.delta", "response.output_text.delta", "response.audio_transcript.delta"):
-                delta = str(ev.get("delta") or "")
-                self._enqueue_text_delta(delta)
+            elif etype == "conversation.item.input_audio_transcription.failed":
+                if self._voice_turn:
+                    self._on_request(None)
+                    self._heard.set()
+            elif etype == "response.output_text.delta":
+                if ev.get("response_id") == self._response_id:  # not from an answer that was stopped
+                    self._enqueue_text_delta(str(ev.get("delta") or ""))
             elif etype == "response.done":
-                self._enqueue_turn_complete()
+                resp = ev.get("response") or {}
+                if resp.get("id") != self._response_id:
+                    continue
+                self._response_id = None
+                if resp.get("status") == "failed":
+                    why = ((resp.get("status_details") or {}).get("error") or {})
+                    await self._fail(str(why.get("message") or why.get("code") or "The model could not answer."))
+                elif resp.get("status") != "cancelled":
+                    self._enqueue_turn_complete()
             elif etype == "error":
                 err_obj = ev.get("error") or {}
                 msg = str(err_obj.get("message") or ev.get("message") or "Realtime API error")
@@ -745,10 +859,20 @@ class RealtimeSessionBridge:
                                 },
                             }
                         )
-                        await self._ws_send({"type": "response.create", "response": {"modalities": ["text"]}})
+                        await self._ws_send({"type": "response.create", "response": {"output_modalities": ["text"]}})
                     continue
+                if not self._ready.is_set():  # the service refused the settings or the model
+                    self._problem = msg[:200]
+                    return
                 if "cancel" not in msg.lower():
-                    await self._emit("error", code="realtime", message=msg[:200])
+                    await self._fail(msg)
+
+    async def _fail(self, message: str) -> None:
+        """Says what went wrong, and doesn't leave the task hanging."""
+        await self._emit("error", code="realtime", message=message[:200])
+        if self._response_id is None:
+            await self.cancel_current(reason="error")
+            await self._set_label("Listening", None)
 
     async def _consume_gemini_live(self, ws: Any) -> None:
         async for raw in ws:
@@ -780,6 +904,8 @@ class RealtimeSessionBridge:
                 self._gemini_transcript_buf += piece
                 clean_tr = self._gemini_transcript_buf.strip()
                 if clean_tr:
+                    self._voice_turn = False
+                    self._on_request(clean_tr)
                     is_fin = bool(in_tr.get("finished", False))
                     await self._emit("live.transcript", role="user", text=clean_tr, final=is_fin)
                     if is_fin:

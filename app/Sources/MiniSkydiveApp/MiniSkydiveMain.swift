@@ -34,6 +34,7 @@ final class MiniSkydiveAppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
     private var statusMenu: NSMenu?
     private var floatingPanel: FloatingBarPanel?
+    private var pickPanel: PickPanel?
     private var settingsWindow: NSWindow?
     private var tasksWindow: NSWindow?
     private var lastOtherApp: NSRunningApplication?
@@ -50,6 +51,16 @@ final class MiniSkydiveAppDelegate: NSObject, NSApplicationDelegate {
         vm.overlay.floatingBarWindow = floatingPanel
         vm.onToggleBarRequested = { [weak self] in
             self?.toggleFloatingPanel(focus: true)
+        }
+
+        vm.onPickPanel = { [weak self] show in
+            guard let self else { return }
+            if show {
+                if self.pickPanel == nil { self.pickPanel = PickPanel(vm: self.vm) }
+                self.pickPanel?.present()
+            } else {
+                self.pickPanel?.orderOut(nil)
+            }
         }
 
         vm.onWillRunTask = { [weak self] in self?.giveBackFocus() }
@@ -223,6 +234,7 @@ final class MiniSkydiveAppDelegate: NSObject, NSApplicationDelegate {
         add(to: menu, "Show or Hide Encore", #selector(menuToggleBar), key: " ", .option)
         add(to: menu, "Live", #selector(menuToggleLive), key: " ", .control)
         add(to: menu, "Draw on Screen", #selector(menuToggleDraw), key: "d", .option)
+        add(to: menu, "Pick", #selector(menuPick), key: "p", .option)
         menu.addItem(.separator())
         add(to: menu, "Tasks", #selector(menuOpenTasks))
         add(to: menu, "Settings…", #selector(menuOpenSettings))
@@ -237,6 +249,7 @@ final class MiniSkydiveAppDelegate: NSObject, NSApplicationDelegate {
         let isRightClick = (event?.type == .rightMouseUp) || (event?.modifierFlags.contains(.control) == true)
         if isRightClick, let menu = statusMenu, let item = statusItem {
             menu.items.first { $0.action == #selector(menuToggleLive) }?.state = vm.liveEnabled ? .on : .off
+            menu.items.first { $0.action == #selector(menuPick) }?.isHidden = !vm.pickMode
             item.menu = menu
             item.button?.performClick(nil)
             item.menu = nil
@@ -346,6 +359,7 @@ final class MiniSkydiveAppDelegate: NSObject, NSApplicationDelegate {
     @objc private func menuShowBar() { showFloatingPanel(focus: true) }
     @objc private func menuStop() { vm.stopCurrentTask() }
     @objc private func menuToggleLive() { vm.toggleLive() }
+    @objc private func menuPick() { vm.openPick() }
     @objc private func menuToggleDraw() { vm.overlay.toggleDrawMode() }
     @objc private func menuOpenSettings() { openSettingsWindow() }
     @objc private func menuOpenTasks() { openTasksWindow() }

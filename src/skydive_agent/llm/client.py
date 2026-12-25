@@ -373,12 +373,25 @@ class UnifiedDualModeLLM:
         )
 
     async def ask_json(self, messages: list[dict[str, Any]], *, max_tokens: int = 6000) -> str:
-        """One text-only question with a JSON answer. Used to update Encore's memory."""
+        """One question with a JSON answer, outside any task. Used for Encore's memory and the second safety check."""
+        from encore.realtime import ask_once
+
+        from .realtime_bridge import build_realtime_endpoint, resolve_realtime_provider, resolve_ws_proxy
+
+        if resolve_realtime_provider(self.cfg) == "openai_realtime":
+            import websockets
+
+            url, headers = build_realtime_endpoint(self.cfg, "openai_realtime")
+            return await ask_once(messages, lambda: websockets.connect(
+                url, additional_headers=headers, proxy=resolve_ws_proxy(url), max_size=24 * 1024 * 1024))
         payload = self.build_low_reflect_payload(messages) | {"max_tokens": max_tokens}
         resp = await self._client.post(self._endpoint(), headers=self._headers(), json=payload)
         if resp.status_code >= 400:
             raise RuntimeError(f"The model answered HTTP {resp.status_code}")
-        choices = resp.json().get("choices") or [{}]
+        data = resp.json()
+        self.last_usage = data["usage"] if isinstance(data.get("usage"), dict) else {}
+        choices = data.get("choices") or [{}]
+        self.last_finish = str(choices[0].get("finish_reason") or "")
         return str((choices[0].get("message") or {}).get("content") or "")
 
     async def prefill_cache(self, messages: list[dict[str, Any]]) -> float:

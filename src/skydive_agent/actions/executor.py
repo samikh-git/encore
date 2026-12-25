@@ -236,6 +236,7 @@ class MacOSExecutor:
     def __init__(self, *, app_open_wait_ms: int = 120, coord_space: str = "pixel") -> None:
         self.app_open_wait_ms = app_open_wait_ms
         self.coord_space = coord_space
+        self.only_pid = 0  # keys may only go to this process; 0 means any
 
     async def execute(self, cmd: ActionCommand, frame: ScreenFrame | None) -> ActionResult:
         t0 = time.perf_counter()
@@ -555,7 +556,8 @@ class MacOSExecutor:
             return
 
         # Fast direct Unicode injection for short ASCII strings
-        for ch in text:
+        for i, ch in enumerate(text):
+            self._check_front(f" after {i} of {len(text)} characters")
             down = Quartz.CGEventCreateKeyboardEvent(None, 0, True)
             Quartz.CGEventSetIntegerValueField(down, Quartz.kCGEventSourceUserData, SYNTHETIC_EVENT_TAG)
             Quartz.CGEventKeyboardSetUnicodeString(down, len(ch), ch)
@@ -566,8 +568,19 @@ class MacOSExecutor:
             Quartz.CGEventPost(Quartz.kCGHIDEventTap, up)
             time.sleep(0.008)
 
+    def _check_front(self, when: str = "") -> None:
+        """Keys go to whatever is in front, and the user can switch halfway through a word."""
+        if self.only_pid:
+            from encore.elements import MacElementSource
+
+            front = MacElementSource._front_app()
+            if front is None or front[0] != self.only_pid:
+                raise RuntimeError(f"stopped{when}: another app came to the front")
+
     def _press_keys_sync(self, keys: list[str]) -> None:
         import Quartz
+
+        self._check_front()
 
         flag_map = {
             "cmd": Quartz.kCGEventFlagMaskCommand,

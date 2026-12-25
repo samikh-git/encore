@@ -22,11 +22,13 @@ public protocol SkydiveSessionDelegate: AnyObject {
     /// Something is about to be sent and can still be stopped. Empty when that is over.
     func sessionDidUpdateSafetyNotice(_ text: String)
     func sessionDidReceiveError(code: String, message: String)
+    func sessionDidReceivePick(_ event: PickEvent)
 }
 
 public extension SkydiveSessionDelegate {
     func sessionDidMoveVirtualCursor(atDisplayPoint point: CGPoint, verb: String) {}
     func sessionDidUpdateSafetyNotice(_ text: String) {}
+    func sessionDidReceivePick(_ event: PickEvent) {}
 }
 
 /// Clean-room WebSocket + HTTP client connecting MiniSkydive macOS UI, ScreenCaptureEngine,
@@ -146,11 +148,13 @@ public final class SkydiveSessionClient: NSObject, URLSessionWebSocketDelegate {
     static func memory(from d: [String: Any]) -> AgentMemory {
         AgentMemory(
             notes: (d["notes"] as? [[String: Any]] ?? []).compactMap { n in
-                (n["text"] as? String).map { MemoryNote(section: n["section"] as? String ?? "", text: $0) }
+                (n["text"] as? String).map { MemoryNote(section: n["section"] as? String ?? "", text: $0, origin: n["origin"] as? String ?? "") }
             },
             path: d["path"] as? String ?? "",
             busy: d["busy"] as? Bool ?? false,
-            problem: d["problem"] as? String ?? ""
+            problem: d["problem"] as? String ?? "",
+            review: d["review"] as? String ?? "",
+            lastReview: d["last_review"] as? String ?? ""
         )
     }
 
@@ -168,8 +172,15 @@ public final class SkydiveSessionClient: NSObject, URLSessionWebSocketDelegate {
 
     public func forget(_ note: MemoryNote) { sendJSON(type: "memory.forget", data: ["section": note.section, "text": note.text]) }
 
-    /// Read the whole activity log again and update the notes.
+    /// Look through all activity, slowly and carefully, and improve the notes.
     public func reviewEverything() { sendJSON(type: "memory.review", data: [:]) }
+
+    // Pick mode
+    public func setPickMode(_ on: Bool) { sendJSON(type: "pick.enable", data: ["on": on]) }
+    public func openPick() { sendJSON(type: "pick.open", data: [:]) }
+    public func choosePick(_ place: Int, screen: Int) { sendJSON(type: "pick.choose", data: ["place": place, "screen": screen]) }
+    public func closePick() { sendJSON(type: "pick.close", data: [:]) }
+    public func requestPickReport() { sendJSON(type: "pick.report", data: [:]) }
 
     // MARK: - HTTP Runtime Config (/v1/config)
 
@@ -593,6 +604,9 @@ public final class SkydiveSessionClient: NSObject, URLSessionWebSocketDelegate {
             let percent = (d["percent"] as? NSNumber)?.intValue ?? 0
             notifyMain { $0.sessionDidUpdateSpeech(state, percent: percent) }
 
+        case "pick.busy", "pick.screen", "pick.closed", "pick.report":
+            if let event = PickEvent(type: type, data: d) { notifyMain { $0.sessionDidReceivePick(event) } }
+
         case "memory.updated":
             let memory = Self.memory(from: d)
             notifyMain { $0.sessionDidUpdateMemory(memory) }
@@ -630,7 +644,8 @@ public final class SkydiveSessionClient: NSObject, URLSessionWebSocketDelegate {
                 let mode = (item["mode"] as? String) ?? (driveMode ? "drive" : "dry-run")
                 let target = item["target"] as? [String: Any]
                 let disp = (target?["display"] as? NSNumber)?.intValue
-                return IncomingCommand(cmdId: cmdId, line: line, frameSeq: seq, mode: mode, displayId: disp)
+                return IncomingCommand(cmdId: cmdId, line: line, frameSeq: seq, mode: mode, displayId: disp,
+                                       onlyPid: (item["only_pid"] as? NSNumber)?.intValue)
             }
             guard !cmds.isEmpty else { return }
             Task { [weak self] in

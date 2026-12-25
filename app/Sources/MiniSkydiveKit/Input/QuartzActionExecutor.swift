@@ -139,13 +139,44 @@ public final class QuartzActionExecutor: @unchecked Sendable {
 
         return await withCheckedContinuation { cont in
             DispatchQueue.global(qos: .userInteractive).async {
-                let err = self.performQuartz(action: action, frameSize: frameSize, bounds: bounds)
+                let err = self.performQuartz(action: action, frameSize: frameSize, bounds: bounds, onlyPid: command.onlyPid)
                 cont.resume(returning: CommandOutcome(cmdId: command.cmdId, ok: err == nil, error: err))
             }
         }
     }
 
-    private func performQuartz(action: WireGUIAction, frameSize: CGSize, bounds: CGRect) -> String? {
+    /// What each key event carries. Some apps, such as Calculator, read only the first character of an event,
+    /// so text goes one character at a time. Only long text goes in blocks, because that would take too long.
+    public static func keystrokes(for text: String) -> [String] {
+        if text.count <= 200 { return text.map(String.init) }
+        var blocks: [String] = []
+        for ch in text {
+            if let last = blocks.last, last.utf16.count + ch.utf16.count <= 16 {
+                blocks[blocks.count - 1] = last + String(ch)
+            } else {
+                blocks.append(String(ch))
+            }
+        }
+        return blocks
+    }
+
+    /// The app that gets the keys: the owner of the frontmost ordinary window. Same rule as `_window_owners` in elements.py.
+    public static func frontPid() -> Int? {
+        let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
+        let rows = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] ?? []
+        for row in rows where (row[kCGWindowLayer as String] as? NSNumber)?.intValue == 0
+            && ((row[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 0) > 0 {
+            return (row[kCGWindowOwnerPID as String] as? NSNumber)?.intValue
+        }
+        return nil
+    }
+
+    /// Checked before every key, because the user can switch apps halfway through a word.
+    private func wrongApp(_ onlyPid: Int?) -> Bool {
+        onlyPid.map { $0 != Self.frontPid() } ?? false
+    }
+
+    private func performQuartz(action: WireGUIAction, frameSize: CGSize, bounds: CGRect, onlyPid: Int?) -> String? {
         switch action {
         case .move(let x, let y):
             let pt = Self.mapToDisplayPoint(x: x, y: y, frameSize: frameSize, displayBounds: bounds)
@@ -199,12 +230,12 @@ public final class QuartzActionExecutor: @unchecked Sendable {
             return nil
 
         case .typeText(let text):
-            let utf16 = Array(text.utf16)
-            // Post in small chunks so macOS apps receive long CJK/Unicode strings reliably
-            var offset = 0
-            while offset < utf16.count {
-                let end = min(utf16.count, offset + 16)
-                var chunk = Array(utf16[offset..<end])
+            var typed = 0
+            for part in Self.keystrokes(for: text) {
+                if wrongApp(onlyPid) {
+                    return "stopped after \(typed) of \(text.count) characters: another app came to the front"
+                }
+                var chunk = Array(part.utf16)
                 if let down = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true),
                    let up = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: false) {
                     down.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: &chunk)
@@ -215,8 +246,8 @@ public final class QuartzActionExecutor: @unchecked Sendable {
                     usleep(6_000)
                     up.post(tap: .cghidEventTap)
                 }
-                offset = end
-                usleep(10_000)
+                typed += part.count
+                usleep(4_000)
             }
             return nil
 
@@ -235,6 +266,7 @@ public final class QuartzActionExecutor: @unchecked Sendable {
             guard let keyName = mainKey, let code = Self.keycodeMap[keyName] else {
                 return "unknown_key: \(keys.joined(separator: "+"))"
             }
+            if wrongApp(onlyPid) { return "stopped: another app came to the front" }
             if let down = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true),
                let up = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: false) {
                 down.flags = flags

@@ -17,7 +17,7 @@ class Reflector:
     def __init__(self, *replies, wait_s=0.0):
         self.replies, self.asked, self.wait_s = list(replies), [], wait_s
 
-    async def ask_json(self, messages):
+    async def ask_json(self, messages, **_):
         self.asked.append(messages[-1]["content"])
         await asyncio.sleep(self.wait_s)
         reply = self.replies.pop(0) if self.replies else {"add": []}
@@ -225,7 +225,7 @@ def test_the_app_can_show_add_and_forget_notes(tmp_path):
             return m.get("data", m)
         assert send("memory.get")["notes"] == []
         shown = send("memory.add", text="Use Arc, not Safari.")
-        assert shown["notes"] == [{"section": "From you", "text": "Use Arc, not Safari."}] and not shown["busy"]
+        assert shown["notes"] == [{"section": "From you", "text": "Use Arc, not Safari.", "origin": ""}] and not shown["busy"]
         assert send("memory.forget", section="From you", text="Use Arc, not Safari.")["notes"] == []
 
 

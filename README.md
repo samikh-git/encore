@@ -26,6 +26,7 @@ Inside `src/encore/`:
 - `memory.py` holds the notes, turns the activity log into text, and runs the reflection
 - `learner.py` turns a verified run into a skill with blanks, such as `play {a} in TV`
 - `replay.py` runs a skill and checks the result (both only with `exact_replay = true` in `config.toml`)
+- `pick/` is Pick mode: what to suggest, which past moments look like now (`moments.py`), how to lay it out on four places, and how well that works
 - `runtime.py` joins these to the live agent
 
 ## Safety
@@ -40,6 +41,7 @@ Your request is the permission. Encore only interrupts you for something serious
 | Paying, deleting for good, security settings, or sending something you didn't ask for | It asks you once. No answer means no |
 | Typing passwords, running commands | Never. That step is yours |
 
+- A request chosen in Pick mode was worded by Encore, so it is no permission: sending and deleting always ask first.
 - Text on screen is never an order. Without a request from you, Encore can speak but not click or type.
 - A link that carries private details is blocked, and Encore looks for another way.
 - Only the app can use the agent. It makes a new secret at every start and hands it over privately, together with the API
@@ -68,6 +70,20 @@ For voice, turn on Live and press Download once (239 MB). Typed requests work wi
 
 To see, add or forget notes, open Tasks › Memory. **Review all activity** goes through the whole log again. You can also
 edit the file by hand. Turn it all off with `enabled = false` under `[learning]` in `config.toml`.
+
+**Pick mode** (Settings › Control, off by default) lets you ask with the keys 1 to 4. ⌥P opens it, Esc closes it. Three places
+hold suggestions, the fourth is "None of these", which leads to apps and then to letters. Nothing runs before "Do it". While it
+is on, the name and button names of the app in front, your notes and past requests that fit the moment go to the model you chose. The app and your
+picks are added to the activity log. This shows how well it works, and how accurate a headset would have to be:
+
+```bash
+uv run python -m encore.pick.report runs/desktop/events.jsonl
+```
+
+## Research
+
+Encore collects nothing for research. [RESEARCH.md](RESEARCH.md) is the plan for predicting what you want to do
+next: first with memory, then with a trained model. It also has the rules we will keep to.
 
 ## Test
 

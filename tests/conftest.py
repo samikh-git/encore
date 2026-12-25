@@ -15,3 +15,13 @@ def _no_real_mac(monkeypatch, tmp_path):
     monkeypatch.setattr(MacElementSource, "front", lambda self: None)
     monkeypatch.setattr(MacElementSource, "hit", lambda self, x, y: None)
     monkeypatch.setattr(MacElementSource, "find", lambda self, *a: None)
+
+    # A session makes its own executor, whatever the test's runtime uses, and would really open apps and click.
+    try:
+        from skydive_agent.api import skydive_session
+    except ImportError:
+        return
+
+    def blocked(_self):
+        raise AssertionError("a test tried to control the real Mac")
+    monkeypatch.setattr(skydive_session._SkydiveWireExecutor, "_local_executor", blocked)

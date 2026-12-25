@@ -8,10 +8,12 @@ public final class GlobalHotkeyMonitor {
     public var onToggleVoiceMute: (() -> Void)?
     public var onToggleFloatingBar: (() -> Void)?
     public var onToggleDrawMode: (() -> Void)?
+    public var onOpenPick: (() -> Void)?
     public var onEscapePressed: ((Bool) -> Void)? // isDoubleEscape
 
     private var eventHandlerRef: EventHandlerRef?
     private var hotKeyRefs: [EventHotKeyRef] = []
+    private var pickRef: EventHotKeyRef?
     private var keyMonitors: [Any] = []
     private var lastEscapeTime: TimeInterval = 0
 
@@ -20,6 +22,7 @@ public final class GlobalHotkeyMonitor {
         case toggleVoice = 1
         case toggleBar = 2
         case toggleDraw = 3
+        case openPick = 4
     }
 
     public init() {}
@@ -33,7 +36,18 @@ public final class GlobalHotkeyMonitor {
         installEscapeMonitors()
     }
 
+    /// ⌥P belongs to Encore only while Pick mode is on.
+    public func setPickShortcut(_ on: Bool) {
+        if on, pickRef == nil {
+            pickRef = register(id: .openPick, keyCode: UInt32(kVK_ANSI_P), modifiers: UInt32(optionKey))
+        } else if !on, let ref = pickRef {
+            UnregisterEventHotKey(ref)
+            pickRef = nil
+        }
+    }
+
     public func stop() {
+        setPickShortcut(false)
         for ref in hotKeyRefs {
             UnregisterEventHotKey(ref)
         }
@@ -75,6 +89,7 @@ public final class GlobalHotkeyMonitor {
                     case .toggleVoice: monitor.onToggleVoiceMute?()
                     case .toggleBar: monitor.onToggleFloatingBar?()
                     case .toggleDraw: monitor.onToggleDrawMode?()
+                    case .openPick: monitor.onOpenPick?()
                     case .none: break
                     }
                 }
@@ -93,12 +108,13 @@ public final class GlobalHotkeyMonitor {
     }
 
     private func registerOne(id: HotkeyID, keyCode: UInt32, modifiers: UInt32) {
+        if let ref = register(id: id, keyCode: keyCode, modifiers: modifiers) { hotKeyRefs.append(ref) }
+    }
+
+    private func register(id: HotkeyID, keyCode: UInt32, modifiers: UInt32) -> EventHotKeyRef? {
         var ref: EventHotKeyRef?
         let hkID = EventHotKeyID(signature: Self.signature, id: id.rawValue)
-        if RegisterEventHotKey(keyCode, modifiers, hkID, GetApplicationEventTarget(), 0, &ref) == noErr,
-           let ref {
-            hotKeyRefs.append(ref)
-        }
+        return RegisterEventHotKey(keyCode, modifiers, hkID, GetApplicationEventTarget(), 0, &ref) == noErr ? ref : nil
     }
 
     private func installEscapeMonitors() {

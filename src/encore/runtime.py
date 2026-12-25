@@ -21,6 +21,7 @@ from .review import Reviewer
 from .safety import Approver
 from .words import STANDING, plain
 from .skill import Skill, SkillStore
+from .study import Studies
 
 EARLY_ACTION_WINDOW_S = 10.0
 NO_SHELL = (
@@ -48,10 +49,17 @@ class EncoreRuntime(SkyDiveRuntime):
         self._declined = ""
         self._standing = ""   # the user's last request, if it was meant to go on ("tell me when ...")
         self._watching = False
+        self.picked = False   # the request was chosen in Pick mode, not typed or spoken
+        self.user_touched = lambda since: False  # did the user click or press a key since then?
         super().__init__(cfg, **kwargs)
         self.skills = skills or SkillStore(Path(self.cfg.learning.skills_dir))
         self.notes = notes or MemoryFile(self.cfg.learning.memory_path)
         self._reflection: asyncio.Task | None = None
+        self._asked = ""      # picks the notes, once they don't all fit
+        self.studies = Studies(
+            self.notes, log=lambda: self.history.events_path, cfg=lambda: self.cfg.learning, idle=lambda: self.is_idle,
+            llm=lambda: self.llm.for_session("review") if hasattr(self.llm, "for_session") else self.llm,
+            changed=lambda: self._emit("memory.updated"))
         self.replayer_options: dict[str, float] = {}
         self.sync_target_prompt()
 
@@ -61,7 +69,7 @@ class EncoreRuntime(SkyDiveRuntime):
             prompt += NO_SHELL
         prompt += SCREEN_IS_DATA
         if self.cfg.learning.enabled:
-            prompt += self.notes.for_prompt()
+            prompt += self.notes.for_prompt(getattr(self, "_asked", ""))
         return self.memory.set_system_prompt(prompt)
 
     # Every executor the base class installs, now or later, gets wrapped.
@@ -86,6 +94,9 @@ class EncoreRuntime(SkyDiveRuntime):
             on_action=self._on_action,
         )
         self._guard.leave_to_user = self._leave_to_user
+        self._guard.give_up = self._give_up
+        self._guard.picked = lambda: self.picked
+        self._guard.touched = lambda since: self.user_touched(since)
 
     def _request(self) -> str | None:
         """What the user asked for. None when Encore is only reacting to a change on screen."""
@@ -104,6 +115,9 @@ class EncoreRuntime(SkyDiveRuntime):
 
     async def _leave_to_user(self, reason: str) -> None:
         await self._emit("safety.left_to_user", text=f"I stopped here. This step is yours: {reason}.")
+
+    async def _give_up(self, text: str) -> None:
+        await self._emit("safety.left_to_user", text=text)
 
     async def stop_current(self, reason: str = "user_stop") -> None:
         if reason in ("user_esc", "user_stop") or reason.startswith("nack:"):
@@ -125,10 +139,14 @@ class EncoreRuntime(SkyDiveRuntime):
                         early_partial: bool = False, **kw: Any) -> dict[str, Any]:
         self._declined = ""
         self._watching = proactive_watch
+        self.executor.new_task()
         if not proactive_watch and not early_partial:
-            self._standing = goal if STANDING.search(plain(goal)) else ""
+            self._standing = goal if STANDING.search(plain(goal)) and not self.picked else ""
             if self.executor.reviewer is not None:
                 self.executor.reviewer.forget()
+        if not proactive_watch:
+            self.studies.stop()
+            self._asked = goal
         learning = self.cfg.learning
         self.sync_target_prompt()  # the notes may have changed, by reflection or by hand
         try:
@@ -145,6 +163,7 @@ class EncoreRuntime(SkyDiveRuntime):
                 self._cancel_event.clear()
             if not (proactive_watch or early_partial or self.executor.simulated):
                 self.reflect_soon()
+                self.studies.soon()
 
     def reflect_soon(self, *, now: bool = False, everything: bool = False) -> None:
         """Read the log and update the notes in the background, shortly or right away. Tasks never wait for this."""
@@ -176,6 +195,7 @@ class EncoreRuntime(SkyDiveRuntime):
             wait_s, everything = self.cfg.learning.reflect_after_s, False
 
     async def aclose(self) -> None:
+        await self.studies.aclose()
         if self._reflection is not None:
             self._reflection.cancel()
             await asyncio.gather(self._reflection, return_exceptions=True)

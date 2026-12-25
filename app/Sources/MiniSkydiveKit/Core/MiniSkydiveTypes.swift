@@ -79,11 +79,14 @@ public struct TaskStep: Equatable, Sendable {
 public struct MemoryNote: Identifiable, Equatable, Sendable {
     public let section: String
     public let text: String
+    /// The requests it was learned from, in words. Empty when that isn't known.
+    public let origin: String
     public var id: String { section + "\n" + text }
 
-    public init(section: String, text: String) {
+    public init(section: String, text: String, origin: String = "") {
         self.section = section
         self.text = text
+        self.origin = origin
     }
 }
 
@@ -93,12 +96,18 @@ public struct AgentMemory: Equatable, Sendable {
     public var path = ""
     public var busy = false     // it is reading the activity log right now
     public var problem = ""
+    /// The slow review of all activity: "reading", "waiting" for a quiet moment, or empty.
+    public var review = ""
+    public var lastReview = ""
 
-    public init(notes: [MemoryNote] = [], path: String = "", busy: Bool = false, problem: String = "") {
+    public init(notes: [MemoryNote] = [], path: String = "", busy: Bool = false, problem: String = "",
+                review: String = "", lastReview: String = "") {
         self.notes = notes
         self.path = path
         self.busy = busy
         self.problem = problem
+        self.review = review
+        self.lastReview = lastReview
     }
 }
 
@@ -204,13 +213,16 @@ public struct IncomingCommand: Equatable, Sendable {
     public let frameSeq: UInt32
     public let mode: String
     public let displayId: Int?
+    /// Keys may only go to this process. `nil` means any.
+    public let onlyPid: Int?
 
-    public init(cmdId: String, line: String, frameSeq: UInt32, mode: String, displayId: Int?) {
+    public init(cmdId: String, line: String, frameSeq: UInt32, mode: String, displayId: Int?, onlyPid: Int? = nil) {
         self.cmdId = cmdId
         self.line = line
         self.frameSeq = frameSeq
         self.mode = mode
         self.displayId = displayId
+        self.onlyPid = onlyPid
     }
 }
 

@@ -35,7 +35,7 @@ struct TasksWindowView: View {
                 .padding(.top, 6)
             Button("Review all activity") { vm.reviewEverything() }
                 .buttonStyle(BlockButton())
-                .disabled(vm.memory.busy || vm.connection != .connected)
+                .disabled(!vm.memory.review.isEmpty || vm.connection != .connected)
         }
         .padding(.vertical, 12)
         Rule()
@@ -50,10 +50,12 @@ struct TasksWindowView: View {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(vm.memory.notes.filter { $0.section == section }) { note in
                         HStack(alignment: .firstTextBaseline, spacing: 0) {
-                            Text(plain(note.text))
-                                .font(.lead)
-                                .lineSpacing(2)
-                                .foregroundStyle(Ink.text)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(plain(note.text)).font(.lead).lineSpacing(2).foregroundStyle(Ink.text)
+                                if !note.origin.isEmpty {
+                                    Text(note.origin).font(.body13).foregroundStyle(Ink.quiet)
+                                }
+                            }
                                 .textSelection(.enabled)
                                 .fixedSize(horizontal: false, vertical: true)
                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -99,9 +101,12 @@ struct TasksWindowView: View {
     }
 
     private var status: String {
-        if vm.memory.busy { return "Reading your activity. You can keep using Encore." }
-        if !vm.memory.problem.isEmpty { return "The last review didn’t finish: \(vm.memory.problem). It is tried again after your next task." }
-        return "Encore reads these notes before every task and updates them after. It never changes the ones from you."
+        if vm.memory.review == "reading" { return "Reviewing all activity. This can take a few minutes. A new request pauses it, and it starts again afterwards." }
+        if vm.memory.review == "waiting" { return "The review starts as soon as Encore is free." }
+        if vm.memory.busy { return "Learning from your last task. You can keep using Encore." }
+        if !vm.memory.problem.isEmpty { return "The last review didn’t finish: \(vm.memory.problem). Encore tries again later." }
+        let about = "Encore reads these notes before every task and updates them after. It never changes the ones from you."
+        return vm.memory.lastReview.isEmpty ? about : "\(about)\n\(vm.memory.lastReview)"
     }
 
     private func plain(_ note: String) -> String { note.replacingOccurrences(of: "`", with: "") }

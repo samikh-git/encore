@@ -78,11 +78,30 @@ final class MiniSkydiveViewModel: ObservableObject {
         }
     }
 
+    // Pick mode. Off until you turn it on; then the shortcut, the panel and the suggestions exist.
+    @Published var pickMode: Bool {
+        didSet {
+            defaults.set(pickMode, forKey: "ms.pickMode")
+            hotkeys.setPickShortcut(pickMode)
+            if !pickMode { closePick() }
+            session.setPickMode(pickMode)
+            if pickMode { session.requestPickReport() }
+        }
+    }
+    @Published private(set) var pickOpen = false
+    @Published private(set) var pickScreen: PickScreen?
+    /// What Encore is working out, while no pick is possible.
+    @Published private(set) var pickBusy: String?
+    @Published private(set) var pickReport = ""
+    var onPickPanel: ((Bool) -> Void)?
+
     // Vision LLM / Realtime API + ASR API config
-    @Published var llmDialect: String = "deepseek" // "deepseek" (HTTP VLM) | "openai_realtime" | "gemini_live"
+    @Published var llmDialect: String = "deepseek" // "deepseek" (HTTP VLM) | "openai_realtime"
     @Published var llmBaseURL: String = ""
     @Published var llmModel: String = ""
     @Published var llmTokenInput: String = ""
+    /// What the agent uses now, and what was typed for the other connections.
+    @Published private(set) var modelForm = ModelForm(saved: ModelChoice(connection: "deepseek", address: "", model: ""))
     @Published var hasSavedLLMToken: Bool = false
 
     @Published var asrMode: String = "local" // "local" | "http"
@@ -126,6 +145,7 @@ final class MiniSkydiveViewModel: ObservableObject {
         self.letModelSeeOwnWindow = defaults.bool(forKey: "ms.seeOwnWindow")
         self.routeRepliesToCaptions = defaults.bool(forKey: "ms.routeCaptions")
         self.virtualCursorEnabled = defaults.object(forKey: "ms.virtualCursor") == nil ? true : defaults.bool(forKey: "ms.virtualCursor")
+        self.pickMode = defaults.bool(forKey: "ms.pickMode")
         self.llmDialect = defaults.string(forKey: "ms.saved.llmDialect") ?? "deepseek"
         self.llmBaseURL = defaults.string(forKey: "ms.saved.llmBaseURL") ?? ""
         self.llmModel = defaults.string(forKey: "ms.saved.llmModel") ?? ""
@@ -159,7 +179,6 @@ final class MiniSkydiveViewModel: ObservableObject {
     }
 
     /// The addresses the saved keys belong to.
-    private var appliedLLMBaseURL = ""
     private var appliedASREndpoint = ""
 
     var parsedWSURL: URL {
@@ -171,6 +190,7 @@ final class MiniSkydiveViewModel: ObservableObject {
         overlay.install()
         overlay.setVisibleToCapture(letModelSeeOwnWindow)
         hotkeys.start()
+        hotkeys.setPickShortcut(pickMode)
         refreshPermissions()
         proactivelyRequestMicIfNeeded()
         proactivelyRequestAccessibilityIfNeeded()
@@ -229,7 +249,7 @@ final class MiniSkydiveViewModel: ObservableObject {
         var env: [String: String] = [:]
         var keys: [String: String] = [:]
         if let savedDialect = defaults.string(forKey: "ms.saved.llmDialect"), !savedDialect.isEmpty {
-            env["SKYDIVE_DS_LLM_DIALECT"] = savedDialect
+            env["SKYDIVE_DS_DIALECT"] = savedDialect
         }
         if let savedURL = defaults.string(forKey: "ms.saved.llmBaseURL"), !savedURL.isEmpty {
             env["SKYDIVE_API_BASE_URL"] = savedURL
@@ -289,7 +309,7 @@ final class MiniSkydiveViewModel: ObservableObject {
         guard let cfg = await SkydiveSessionClient.fetchRuntimeConfig(wsURL: parsedWSURL) else { return }
         llmDialect = cfg.llmDialect
         llmBaseURL = cfg.llmBaseURL
-        appliedLLMBaseURL = cfg.llmBaseURL
+        modelForm = ModelForm(saved: ModelChoice(connection: cfg.llmDialect, address: cfg.llmBaseURL, model: cfg.llmModel))
         appliedASREndpoint = cfg.asrEndpoint
         llmModel = cfg.llmModel
         hasSavedLLMToken = cfg.llmHasToken || (KeychainStore.load(account: llmKeyAccount) != nil)
@@ -366,9 +386,14 @@ final class MiniSkydiveViewModel: ObservableObject {
         return String(String.UnicodeScalarView(scalars))
     }
 
-    static func sameServer(_ a: String, _ b: String) -> Bool {
-        guard let x = URLComponents(string: a), let y = URLComponents(string: b) else { return false }
-        return x.scheme == y.scheme && x.host == y.host && x.port == y.port
+    func pickConnection(_ connection: String) {
+        guard connection != llmDialect else { return }
+        let next = modelForm.pick(connection, leaving: ModelChoice(connection: llmDialect, address: llmBaseURL, model: llmModel))
+        llmDialect = next.connection
+        llmBaseURL = next.address
+        llmModel = next.model
+        llmTokenInput = "" // a key typed for one service must not go to another
+        configBanner = nil
     }
 
     func applyConfig(clearLLMToken: Bool = false, clearASRToken: Bool = false) {
@@ -380,13 +405,17 @@ final class MiniSkydiveViewModel: ObservableObject {
         let newASRTok = Self.sanitizeASCIIIdentifier(asrTokenInput)
 
         // A key belongs to the address it was entered for, so it is never sent to a new one.
-        let oldLLM = defaults.string(forKey: "ms.saved.llmBaseURL") ?? appliedLLMBaseURL
+        if llmBaseURL.isEmpty { llmBaseURL = ModelForm.usualAddress(llmDialect) }
+        if llmModel.isEmpty, !clearLLMToken {
+            configBanner = "Not saved. Enter a model first."
+            return
+        }
         let oldASR = defaults.string(forKey: "ms.saved.asrEndpoint") ?? appliedASREndpoint
-        if hasSavedLLMToken, !clearLLMToken, newLLMTok.isEmpty, !Self.sameServer(oldLLM, llmBaseURL) {
+        if hasSavedLLMToken, !clearLLMToken, newLLMTok.isEmpty, !modelForm.keyFits(llmBaseURL) {
             configBanner = "Not saved. This is a new address, so enter its API key too."
             return
         }
-        if hasSavedASRToken, !clearASRToken, newASRTok.isEmpty, asrMode != "local", !Self.sameServer(oldASR, asrEndpoint) {
+        if hasSavedASRToken, !clearASRToken, newASRTok.isEmpty, asrMode != "local", !ModelForm.sameServer(oldASR, asrEndpoint) {
             configBanner = "Not saved. This is a new speech address, so enter its API key too."
             return
         }
@@ -438,6 +467,7 @@ final class MiniSkydiveViewModel: ObservableObject {
                 self.llmDialect = updated.llmDialect
                 self.llmBaseURL = updated.llmBaseURL
                 self.llmModel = updated.llmModel
+                self.modelForm = ModelForm(saved: ModelChoice(connection: updated.llmDialect, address: updated.llmBaseURL, model: updated.llmModel))
                 self.virtualCursorEnabled = updated.virtualCursor
                 self.asrMode = updated.asrMode
                 self.asrEndpoint = updated.asrEndpoint
@@ -478,6 +508,47 @@ final class MiniSkydiveViewModel: ObservableObject {
         draftText = ""
         onWillRunTask?()
         session.sendText(text)
+    }
+
+    // MARK: Pick mode
+
+    func openPick() {
+        guard pickMode else { return }
+        guard !pickOpen else { return closePick() }  // the shortcut closes it too
+        guard connection == .connected else { return NSSound.beep() }
+        onWillRunTask?()  // suggestions are about the app you were using, not about Encore
+        pickOpen = true
+        pickScreen = nil
+        pickBusy = "Looking at what you could ask"
+        onPickPanel?(true)
+        session.openPick()
+    }
+
+    func pick(_ place: Int) {
+        guard pickOpen, pickBusy == nil, let screen = pickScreen, screen.has(place) else { return }
+        if screen.runs(place) {
+            guard hasAccessToAct() else { return closePick() }  // the bar says which permission is missing
+            hidePick()
+            onWillRunTask?()
+        } else {
+            pickBusy = screen.title  // until the next screen, so a second press does nothing
+        }
+        session.choosePick(place, screen: screen.id)
+    }
+
+    func closePick() {
+        guard pickOpen else { return }
+        hidePick()
+        session.closePick()
+    }
+
+    func refreshPickReport() { if pickMode { session.requestPickReport() } }
+
+    private func hidePick() {
+        pickOpen = false
+        pickScreen = nil
+        pickBusy = nil
+        onPickPanel?(false)
     }
 
     func stopCurrentTask(scope: String = "user") {
@@ -685,9 +756,16 @@ final class MiniSkydiveViewModel: ObservableObject {
         hotkeys.onToggleDrawMode = { [weak self] in
             Task { @MainActor [weak self] in self?.overlay.toggleDrawMode() }
         }
+        hotkeys.onOpenPick = { [weak self] in
+            Task { @MainActor [weak self] in self?.openPick() }
+        }
         hotkeys.onEscapePressed = { [weak self] isDouble in
             Task { @MainActor in
                 guard let self else { return }
+                if self.pickOpen {
+                    self.closePick()
+                    if !isDouble { return }
+                }
                 if self.overlay.handlesEscape && !isDouble {
                     self.overlay.clearInk()
                 }
@@ -720,10 +798,24 @@ extension MiniSkydiveViewModel: SkydiveSessionDelegate {
         Task { @MainActor in
             self.connection = status
             self.connectionNote = (status == .connected) ? nil : detail
+            if status != .connected, self.pickOpen { self.hidePick() }
             if status == .connected {
+                if self.pickMode { self.session.setPickMode(true) }
                 self.session.requestMemory()
                 self.session.requestSpeechState()
                 await self.syncConfigFromBackend()
+            }
+        }
+    }
+
+    nonisolated func sessionDidReceivePick(_ event: PickEvent) {
+        Task { @MainActor in
+            switch event {
+            case .busy(let text): if self.pickOpen { self.pickBusy = text }
+            case .screen(let screen): if self.pickOpen { self.pickBusy = nil; self.pickScreen = screen }
+            // "reopened" is about the round before this one.
+            case .closed(let reason): if self.pickOpen, reason != "reopened", reason != "user" { self.hidePick() }
+            case .report(let text): self.pickReport = text
             }
         }
     }

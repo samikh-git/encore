@@ -39,7 +39,12 @@ from ..actions.executor import (
 )
 from ..actions.parser import match_instant_clear, match_instant_partial_prep
 from ..agent.runtime import SkyDiveRuntime, _OVERLAY_VERBS
-from encore.memory import YOURS
+from encore.memory import YOURS, origin
+from encore.realtime import extra_instructions, set_request
+from encore.pick.apps import installed_apps, open_apps
+from encore.pick.picker import Picker
+from encore.pick.report import summary
+from encore.pick.suggest import read_past
 from encore.runtime import EncoreRuntime
 from ..context.history_store import HistoryStore
 from ..llm.realtime_bridge import RealtimeSessionBridge, resolve_realtime_provider
@@ -312,6 +317,7 @@ class _SkydiveWireExecutor:
         self._session = session
         self._local_macos = MacOSExecutor(coord_space=session.base_runtime.cfg.agent.coord_space)
         self._alt_executors: dict[tuple[str, str], ActionExecutor] = {}
+        self.only_pid = 0  # keys may only go to this process; 0 means any
 
     @property
     def simulated(self) -> bool:
@@ -320,6 +326,7 @@ class _SkydiveWireExecutor:
     def _local_executor(self) -> ActionExecutor:
         target = self._session._resolved_target()
         if target == "macos":
+            self._local_macos.only_pid = self.only_pid
             return self._local_macos
         cfg_a = self._session.runtime.cfg.agent
         key = (target, cfg_a.adb_serial)
@@ -472,6 +479,8 @@ class _SkydiveWireExecutor:
             "frame_seq": self._session.latest_app_seq,
             "mode": self._session.mode,
         }
+        if self.only_pid:
+            item["only_pid"] = self.only_pid
         if target is not None:
             item["target"] = target
             if (
@@ -573,6 +582,10 @@ class SkydiveAppSession:
 
         self.live_on: bool = LIVE_BY_DEFAULT
         self._speech_download: asyncio.Task[None] | None = None
+        self.pick_on = False  # Pick mode, off until the user turns it on
+        self.picker: Picker | None = None
+        self._pick_tasks: set[asyncio.Task[Any]] = set()
+        self._picked_goals: set[str] = set()
         self._ptt_audio = bytearray()
         self._audio_logged_nonzero: bool = False
         self._asr_tasks: set[asyncio.Task[Any]] = set()
@@ -680,18 +693,32 @@ class SkydiveAppSession:
                     reason=reason,
                 )
 
+            looked_at: list[ScreenFrame | None] = [None]
+
+            async def _act(cmd: ActionCommand, frame: ScreenFrame | None) -> ActionResult:
+                if frame is not looked_at[0]:  # each answer comes with its own picture
+                    looked_at[0] = frame
+                    self.runtime.executor.new_answer()
+                return await self.runtime.executor.execute(cmd, frame)
+
+            def _requested(text: str | None) -> None:
+                self.runtime.executor.new_task()
+                set_request(self.runtime, text)
+
             self._realtime = RealtimeSessionBridge(
                 cfg_getter=lambda: self.runtime.cfg.llm,
                 coord_space_getter=lambda: self.runtime.cfg.agent.coord_space,
                 max_steps_getter=lambda: self.runtime.cfg.agent.max_steps_per_task,
                 latest_frame_getter=lambda: self.latest_app_frame or self._provide_latest_frame(self.latest_app_seq),
                 fresh_frame_capturer=self._capture_fresh_frame,
-                action_executor=lambda cmd, frame: self.runtime.executor.execute(cmd, frame),
+                action_executor=_act,
                 event_emitter=self.emit,
                 label_setter=self.set_label,
                 on_task_open=_open_rt_task,
                 on_task_close=_close_rt_task,
                 pcm24_to_16k=lambda pcm: resample_pcm16(pcm, 24000, 16000),
+                on_request=_requested,
+                extra_instructions=lambda: extra_instructions(self.runtime),
             )
         return self._realtime
 
@@ -816,6 +843,8 @@ class SkydiveAppSession:
             self._fresh_frame_futures.pop(req_id, None)
 
     async def emit(self, kind: str, **data: Any) -> None:
+        if kind == "live.transcript" and data.get("role") == "user" and data.get("final") and self.picker is not None:
+            await self.picker.close("other_request")
         if kind == "ink.draw":
             is_draw = data.get("shape") != "clear"
             self._has_emitted_ink = is_draw
@@ -1042,7 +1071,8 @@ class SkydiveAppSession:
     async def send_memory(self) -> None:
         notes = self.runtime.notes
         await self.emit("memory.updated", path=str(notes.path), busy=notes.reviewing.locked(), problem=notes.problem,
-                        notes=[{"section": s, "text": n} for s, n in notes.notes()])
+                        review=self.runtime.studies.state, last_review=self.runtime.studies.last,
+                        notes=[{"section": s, "text": n, "origin": origin(notes, n)} for s, n in notes.notes()])
 
     async def send_speech(self, state: str = "") -> None:
         """Can Encore turn speech into words? ready, missing, downloading or failed."""
@@ -1073,10 +1103,56 @@ class SkydiveAppSession:
         else:
             await self.send_speech("ready")
 
+    def _open_picker(self) -> None:
+        rt = self.runtime
+        self.picker = Picker(
+            llm=rt.llm, elements=rt._elements,
+            past=lambda: read_past(rt.history.events_path),
+            notes=lambda: [n for _, n in rt.notes.notes()],
+            skills=lambda: [s.request for s in rt.skills.all() if s.usable and "{" not in s.request],
+            open_apps=open_apps, installed_apps=installed_apps,
+            log=rt.history._append_event, emit=self.emit,
+            run=lambda text: self._start_task(text, source="pick"),
+        )
+        self.picker.open()
+
+    async def _note_app(self, goal: str) -> None:
+        """Pick mode learns which requests go with which app. The app is read now, before the task changes it."""
+        scene = await asyncio.to_thread(self.runtime._elements.front)
+        if scene is not None and scene.app and self.pick_on:
+            self.runtime.history._append_event("request_app", text=goal, app=scene.app)
+
+    async def _handle_pick(self, etype: str, d: dict[str, Any]) -> None:
+        if etype == "pick.enable":
+            self.pick_on = d.get("on") is True
+            if not self.pick_on and self.picker is not None:
+                await self.picker.close("off")
+            return
+        if not self.pick_on:
+            return
+        if etype == "pick.open":
+            if self.picker is not None:
+                await self.picker.close("reopened")
+            self._open_picker()
+        elif etype == "pick.choose" and self.picker is not None:
+            place, screen = d.get("place"), d.get("screen")
+            if type(place) is int and type(screen) is int:
+                self.picker.pick(place, screen)
+        elif etype == "pick.close" and self.picker is not None:
+            await self.picker.close("user")
+        elif etype == "pick.report":
+            await self.emit("pick.report", text=await asyncio.to_thread(summary, self.runtime.history.events_path))
+
     async def _start_task(self, text: str, *, source: str) -> None:
         goal = text.strip()
         if not goal:
             return
+        if self.picker is not None and source != "pick":
+            await self.picker.close("other_request")
+        if self.pick_on:
+            noting = asyncio.create_task(self._note_app(goal))
+            self._pick_tasks.add(noting)
+            noting.add_done_callback(self._pick_tasks.discard)
         self._watch_paused_by_escape = False
         self._consecutive_watch_noops = 0
         # If an early-action preparatory step from THIS utterance is nearly done, let it land cleanly
@@ -1120,6 +1196,11 @@ class SkydiveAppSession:
                 await asyncio.wait_for(self._frame_ready.wait(), timeout=0.4)
             except TimeoutError:
                 pass
+        # Set only now, when the task before this one has stopped. With live voice it stays set until the next typed request,
+        # because spoken turns don't come through here. That only means being asked more often.
+        if source == "pick":
+            self._picked_goals.add(goal)
+        self.runtime.picked = source == "pick" or (source == "task_reactivate" and goal in self._picked_goals)
         if self._realtime_active() and source != "voice":
             await self._ensure_realtime_bridge().submit_text(goal)
             return
@@ -1375,6 +1456,7 @@ class SkydiveAppSession:
             )
             await self.emit("computer.label.updated", label=self.status_label)
             self.runtime.reflect_soon()  # catches up on tasks from before Encore was last closed
+            self.runtime.studies.soon()
             return
 
         if etype == "media.frame.meta":
@@ -1510,8 +1592,12 @@ class SkydiveAppSession:
             elif etype == "memory.forget":
                 notes.forget(str(d.get("section", "")), text)
             elif etype == "memory.review":
-                self.runtime.reflect_soon(now=True, everything=True)
+                self.runtime.studies.now()
             await self.send_memory()
+            return
+
+        if isinstance(etype, str) and etype.startswith("pick."):
+            await self._handle_pick(etype, d)
             return
 
         if etype in ("skill.list", "skill.forget"):
@@ -1735,7 +1821,10 @@ class SkydiveAppSession:
             mon = GlobalEscMonitor(asyncio.get_running_loop(), self._on_global_esc)
             if mon.start():
                 self._esc_monitor = mon
+                self.runtime.user_touched = lambda since: mon.last_input_at > since
                 print("[ESC] Global physical Esc monitor active (Esc=stop task, Esc×2=pause 24/7)", flush=True)
+            elif sys.platform == "darwin":
+                self.runtime.user_touched = lambda since: True  # can't tell, so be careful
             self._local_watch_task = asyncio.create_task(self._local_screen_watch_loop())
         try:
             while True:
@@ -1757,6 +1846,8 @@ class SkydiveAppSession:
                 self._esc_monitor.stop()
                 self._esc_monitor = None
             self._discard_pending_speech()
+            if self.picker is not None:
+                self.picker._end()
             if self._realtime is not None:
                 await self._realtime.aclose()
                 self._realtime = None

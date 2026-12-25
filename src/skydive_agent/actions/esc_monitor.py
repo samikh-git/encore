@@ -15,6 +15,7 @@ from typing import Callable
 
 SYNTHETIC_EVENT_TAG = 0x534B5944  # "SKYD"
 _ESC_KEYCODE = 53
+_DOCK_GESTURE = 30  # swiping between Spaces; Apple has no public name for it
 
 
 class GlobalEscMonitor:
@@ -35,6 +36,7 @@ class GlobalEscMonitor:
         self._tap: object | None = None
         self._stop_flag = threading.Event()
         self._last_esc_ts: float = 0.0
+        self.last_input_at: float = 0.0  # when the user last clicked, pressed a key or swiped between Spaces (macOS)
 
     def start(self) -> bool:
         if self._thread is not None:
@@ -60,13 +62,14 @@ class GlobalEscMonitor:
                             if self._tap is not None:
                                 Quartz.CGEventTapEnable(self._tap, True)
                             return event
+                        tag = int(Quartz.CGEventGetIntegerValueField(event, Quartz.kCGEventSourceUserData))
+                        if tag == SYNTHETIC_EVENT_TAG:
+                            return event
+                        self.last_input_at = time.time()
                         if ev_type != Quartz.kCGEventKeyDown:
                             return event
                         keycode = int(Quartz.CGEventGetIntegerValueField(event, Quartz.kCGKeyboardEventKeycode))
                         if keycode != _ESC_KEYCODE:
-                            return event
-                        tag = int(Quartz.CGEventGetIntegerValueField(event, Quartz.kCGEventSourceUserData))
-                        if tag == SYNTHETIC_EVENT_TAG:
                             return event
                         now = time.monotonic()
                         is_double = (now - self._last_esc_ts) <= self._double_window_s
@@ -81,7 +84,10 @@ class GlobalEscMonitor:
                     Quartz.kCGSessionEventTap,
                     Quartz.kCGHeadInsertEventTap,
                     Quartz.kCGEventTapOptionListenOnly,
-                    Quartz.CGEventMaskBit(Quartz.kCGEventKeyDown),
+                    Quartz.CGEventMaskBit(Quartz.kCGEventKeyDown)
+                    | Quartz.CGEventMaskBit(Quartz.kCGEventLeftMouseDown)
+                    | Quartz.CGEventMaskBit(Quartz.kCGEventRightMouseDown)
+                    | Quartz.CGEventMaskBit(_DOCK_GESTURE),
                     _cb,
                     None,
                 )

@@ -1,4 +1,5 @@
 // Modified by the Encore project (2026-12-25): tests for tasks, memory and the agent's secret.
+import ApplicationServices
 import CoreGraphics
 import Foundation
 import Testing
@@ -61,6 +62,24 @@ struct MiniSkydiveKitTests {
         #expect(fromRecord?.pythonExecutable == "/repo/.venv/bin/python")
         #expect(fromRecord?.configPath == "/repo/config.toml")
         #expect(fromRecord?.bootstrapScript == nil)
+    }
+
+    @Test("Text is typed one character per key, because some apps read only the first of each event")
+    func typingIsOneCharacterPerKey() {
+        #expect(QuartzActionExecutor.keystrokes(for: "240*15%") == ["2", "4", "0", "*", "1", "5", "%"])
+        #expect(QuartzActionExecutor.keystrokes(for: "a👨‍👩‍👧é") == ["a", "👨‍👩‍👧", "é"])
+        #expect(QuartzActionExecutor.keystrokes(for: "").isEmpty)
+        let long = String(repeating: "Encore 👍 ", count: 60)
+        let blocks = QuartzActionExecutor.keystrokes(for: long)
+        #expect(blocks.joined() == long && blocks.count < 60 && blocks.allSatisfy { $0.utf16.count <= 16 })
+    }
+
+    @Test("Keys meant for another app are not sent")
+    func keysStayInTheirApp() async {
+        guard AXIsProcessTrusted() else { return }  // without the permission nothing is typed at all
+        let cmd = IncomingCommand(cmdId: "1", line: "type \"x\"", frameSeq: 0, mode: "drive", displayId: nil, onlyPid: -1)
+        let out = await QuartzActionExecutor().execute(command: cmd, frameSize: .zero, displayId: 0)
+        #expect(!out.ok && out.error?.hasPrefix("stopped after 0 of 1") == true)
     }
 
     @Test("QuartzActionExecutor parses all supported wire commands and maps Retina coordinates")
@@ -229,10 +248,11 @@ struct MiniSkydiveKitTests {
 
     @Test("Memory notes are listed, and broken entries are skipped")
     func memoryParsing() throws {
-        let json = #"{"notes":[{"section":"Apps","text":"Music pauses with space."},{"section":"Apps"}],"path":"/m/MEMORY.md","busy":true,"problem":""}"#
+        let json = #"{"notes":[{"section":"Apps","text":"Music pauses with space.","origin":"From “pause”"},{"section":"Apps"}],"path":"/m/MEMORY.md","busy":true,"problem":"","review":"waiting","last_review":"Last review at 23:20: 2 changes."}"#
         let d = try #require(try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
         #expect(SkydiveSessionClient.memory(from: d)
-            == AgentMemory(notes: [MemoryNote(section: "Apps", text: "Music pauses with space.")], path: "/m/MEMORY.md", busy: true))
+            == AgentMemory(notes: [MemoryNote(section: "Apps", text: "Music pauses with space.", origin: "From “pause”")], path: "/m/MEMORY.md", busy: true,
+                           review: "waiting", lastReview: "Last review at 23:20: 2 changes."))
         #expect(SkydiveSessionClient.memory(from: [:]) == AgentMemory())
     }
 
@@ -267,5 +287,42 @@ struct MiniSkydiveKitTests {
         let next = BrainLauncher()
         #expect(await next.ensureRunning(wsURL: ws) == .started)
         next.stopIfOwned()
+    }
+
+    @Test("Looking at another connection never mixes up addresses, models or keys")
+    func modelForm() {
+        let mine = ModelChoice(connection: "deepseek", address: "https://openrouter.ai/api/v1", model: "deepseek/some-model")
+        var form = ModelForm(saved: mine)
+        var openAI = form.pick("openai_realtime", leaving: mine)
+        #expect(openAI == ModelChoice(connection: "openai_realtime", address: "wss://api.openai.com/v1/realtime", model: "gpt-realtime-2.1-mini"))
+        #expect(!form.keyFits(openAI.address) && form.keyFits("https://openrouter.ai/api/v2"))
+        openAI.model = "typed"
+        #expect(form.pick("deepseek", leaving: openAI) == mine)
+        #expect(form.pick("openai_realtime", leaving: mine) == openAI)
+        #expect(form.saved == mine)
+    }
+
+    @Test("Pick mode reads a screen, and only Do it runs something")
+    func pickScreens() {
+        let raw: [String: Any] = ["screen": 7, "view": "suggest", "title": "Mail", "none": "None of these", "typed": "",
+                                  "options": [["label": "Reply", "detail": "", "group": false], ["label": "Find", "detail": "a, b", "group": true]]]
+        let screen = PickScreen(id: 7, view: "suggest", title: "Mail",
+                                options: [PickOption(label: "Reply"), PickOption(label: "Find", detail: "a, b", isGroup: true)], none: "None of these")
+        #expect(PickEvent(type: "pick.screen", data: raw) == .screen(screen))
+        #expect(PickEvent(type: "pick.screen", data: [:]) == nil)
+        #expect(PickEvent(type: "pick.closed", data: ["reason": "done"]) == .closed("done"))
+        #expect([1, 2, 3, 4].map(screen.has) == [true, true, false, true])
+        #expect(!screen.has(0) && !screen.has(5) && !screen.runs(1))
+
+        let confirm = PickScreen(id: 8, view: "confirm", title: "Reply", options: [PickOption(label: "Do it"), PickOption(label: "Back")])
+        #expect([1, 2, 3, 4].map(confirm.runs) == [true, false, false, false])
+        #expect(!confirm.has(4))
+    }
+
+    @Test("Pick keys are the number row and the keypad, by position")
+    func pickKeys() {
+        #expect([18, 19, 20, 21].map { PickKeys.place(forKeyCode: $0) } == [1, 2, 3, 4])
+        #expect([83, 84, 85, 86].map { PickKeys.place(forKeyCode: $0) } == [1, 2, 3, 4])
+        #expect(PickKeys.place(forKeyCode: 53) == nil && PickKeys.place(forKeyCode: 23) == nil)
     }
 }

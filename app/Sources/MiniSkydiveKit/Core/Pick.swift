@@ -1,0 +1,70 @@
+// Part of the Encore project (2026-12-25): what Pick mode shows, and which keys pick.
+import Foundation
+
+/// One of the three places that change.
+public struct PickOption: Equatable, Sendable {
+    public var label: String
+    public var detail: String
+    /// Opens more choices instead of naming one request.
+    public var isGroup: Bool
+
+    public init(label: String, detail: String = "", isGroup: Bool = false) {
+        self.label = label
+        self.detail = detail
+        self.isGroup = isGroup
+    }
+}
+
+public struct PickScreen: Equatable, Sendable {
+    /// Sent back with a pick, so a late one can't answer the next screen.
+    public var id: Int
+    public var view: String
+    public var title: String
+    public var options: [PickOption]
+    /// What the fourth place says. Empty when it does nothing.
+    public var none: String
+    public var typed: String
+
+    public init(id: Int, view: String, title: String, options: [PickOption], none: String = "", typed: String = "") {
+        self.id = id
+        self.view = view
+        self.title = title
+        self.options = options
+        self.none = none
+        self.typed = typed
+    }
+
+    /// Picking this place runs the request. Nothing else does.
+    public func runs(_ place: Int) -> Bool { view == "confirm" && place == 1 }
+
+    public func has(_ place: Int) -> Bool { place == 4 ? !none.isEmpty : place >= 1 && place <= options.count }
+}
+
+public enum PickEvent: Equatable, Sendable {
+    case busy(String)
+    case screen(PickScreen)
+    case closed(String)
+    case report(String)
+
+    public init?(type: String, data d: [String: Any]) {
+        switch type {
+        case "pick.busy": self = .busy(d["text"] as? String ?? "")
+        case "pick.closed": self = .closed(d["reason"] as? String ?? "")
+        case "pick.report": self = .report(d["text"] as? String ?? "")
+        case "pick.screen":
+            guard let id = (d["screen"] as? NSNumber)?.intValue, let view = d["view"] as? String else { return nil }
+            let options = (d["options"] as? [[String: Any]] ?? []).prefix(3).compactMap { o in
+                (o["label"] as? String).map { PickOption(label: $0, detail: o["detail"] as? String ?? "", isGroup: o["group"] as? Bool ?? false) }
+            }
+            self = .screen(PickScreen(id: id, view: view, title: d["title"] as? String ?? "", options: options,
+                                      none: d["none"] as? String ?? "", typed: d["typed"] as? String ?? ""))
+        default: return nil
+        }
+    }
+}
+
+/// Keys by position, not by character, so 1 to 4 work on every keyboard layout.
+public enum PickKeys {
+    private static let places: [UInt16: Int] = [18: 1, 19: 2, 20: 3, 21: 4, 83: 1, 84: 2, 85: 3, 86: 4]
+    public static func place(forKeyCode code: UInt16) -> Int? { places[code] }
+}

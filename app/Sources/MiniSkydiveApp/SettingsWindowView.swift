@@ -21,6 +21,7 @@ struct SettingsWindowView: View {
         .onAppear {
             vm.refreshPermissions()
             vm.refreshSpeech()
+            vm.refreshPickReport()
             Task { await vm.syncConfigFromBackend() }
         }
         .onChange(of: part) { _ in vm.configBanner = nil }
@@ -28,16 +29,27 @@ struct SettingsWindowView: View {
 
     // MARK: Model
 
-    private var plain: Bool { vm.llmDialect == "deepseek" }
+    private static let connections = [("deepseek", "Standard"), ("openai_realtime", "OpenAI Realtime")]
+
+    private var connectionNote: String {
+        let about: String
+        switch vm.llmDialect {
+        case "openai_realtime": about = "One open connection for voice and vision. Needs an OpenAI key and a Realtime model."
+        default: about = "Works with OpenRouter, vLLM and most other services."
+        }
+        let used = vm.modelForm.saved.connection
+        guard used != vm.llmDialect, let name = Self.connections.first(where: { $0.0 == used })?.1 else { return about }
+        return "\(about) Encore keeps using \(name) until you save."
+    }
 
     @ViewBuilder private var model: some View {
-        PageRow(name: "Connection", note: plain ? "Works with OpenRouter, vLLM and most other services." : "One open connection for voice and vision.") {
-            WordPicker(selection: $vm.llmDialect, options: [("deepseek", "Standard"), ("openai_realtime", "OpenAI Realtime"), ("gemini_live", "Gemini Live")])
+        PageRow(name: "Connection", note: connectionNote) {
+            WordPicker(selection: Binding(get: { vm.llmDialect }, set: { vm.pickConnection($0) }), options: Self.connections)
         }
-        PageRow(name: "Address") { LineField(prompt: plain ? "https://openrouter.ai/api/v1" : "Leave empty for the usual address", text: $vm.llmBaseURL) }
+        PageRow(name: "Address") { LineField(prompt: ModelForm.usualAddress(vm.llmDialect), text: $vm.llmBaseURL) }
         PageRow(name: "Model") { LineField(prompt: "Must be able to read images", text: $vm.llmModel) }
         PageRow(name: "API key", note: "Kept on this Mac, in a file only your account can read.") {
-            keyField(saved: vm.hasSavedLLMToken, text: $vm.llmTokenInput) { vm.applyConfig(clearLLMToken: true) }
+            keyField(saved: vm.hasSavedLLMToken && vm.modelForm.keyFits(vm.llmBaseURL), text: $vm.llmTokenInput) { vm.applyConfig(clearLLMToken: true) }
         }
         saveRow
     }
@@ -107,6 +119,17 @@ struct SettingsWindowView: View {
             PageRow(name: "Captions", note: "Short replies appear as captions at the bottom of the screen.") {
                 Toggle("Captions", isOn: $vm.routeRepliesToCaptions)
             }
+            PageRow(name: "Pick mode", note: "Choose what to ask with the keys 1 to 4. ⌥P opens it. To suggest things, Encore sends your model the name of the app in front, its button names, your notes and past requests that fit the moment.") {
+                HStack(spacing: 16) {
+                    Toggle("Pick mode", isOn: $vm.pickMode)
+                    if vm.pickMode {
+                        Button("Open") { vm.openPick() }.buttonStyle(WordButton()).disabled(vm.connection != .connected)
+                    }
+                }
+            }
+            if vm.pickMode, !vm.pickReport.isEmpty {
+                PageRow(name: "Pick results") { Text(vm.pickReport).font(.body13).foregroundStyle(Ink.text).padding(.top, 6) }
+            }
             PageRow(name: "See own windows", note: "Encore’s windows are included in the pictures it takes while Live is on.") {
                 Toggle("See own windows", isOn: $vm.letModelSeeOwnWindow)
             }
@@ -169,6 +192,7 @@ struct SettingsWindowView: View {
         shortcut("Esc Esc", "Stop everything and turn Live off")
         shortcut("⌃ Space", "Turn Live on or off")
         shortcut("⌥ D", "Draw on the screen")
+        if vm.pickMode { shortcut("⌥ P", "Choose what to ask with the keys 1 to 4") }
     }
 
     private func shortcut(_ key: String, _ what: String) -> some View {

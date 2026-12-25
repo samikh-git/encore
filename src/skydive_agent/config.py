@@ -203,6 +203,11 @@ class LearningConfig:
     skills_dir: str = field(default_factory=_default_skills_dir)
     memory_file: str = ""  # empty: MEMORY.md next to skills_dir
     reflect_after_s: float = 20.0  # quiet time after a task before the log is read, so a correction is included
+    review: bool = True               # a slower look at many tasks at once, when Encore is idle
+    review_idle_s: float = 300.0
+    review_after_tasks: int = 10
+    reviews_per_day: int = 3
+    review_max_tokens: int = 60_000   # per review, about
     exact_replay: bool = False  # the older way: repeat recorded clicks without asking the model
 
     @property
