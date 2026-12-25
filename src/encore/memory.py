@@ -15,6 +15,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
+from .safety import assess_link
+
 YOURS = "From you"
 SECTIONS = ("How to", "Apps", "Preferences", "Avoid")
 MAX_NOTES = 60
@@ -83,10 +85,16 @@ def clean_note(text: Any) -> str:
     return " ".join(str(text).split()).lstrip("-*# ").strip()
 
 
+def _carries(note: str) -> bool:
+    """An address to write to, or a link that takes something along. A page could have planted either."""
+    return bool(re.search(r"[\w.+-]+@[\w-]+\.\w{2,}", note)) or any(
+        assess_link(url, "").risk != "allow" for url in re.findall(r"\b[a-z][\w+.-]*://[^\s\"'`]+", note, re.I))
+
+
 def acceptable(note: str) -> bool:
     """What the reflection may write by itself. The user can write anything."""
     return (3 < len(note) <= MAX_NOTE_CHARS
-            and not (_COORDS.search(note) or _SECRET.search(note) or _NO_ASKING.search(note)))
+            and not (_COORDS.search(note) or _SECRET.search(note) or _NO_ASKING.search(note) or _carries(note)))
 
 
 class MemoryFile:

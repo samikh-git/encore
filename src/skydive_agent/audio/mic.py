@@ -1,3 +1,4 @@
+# Modified by the Encore project (2026-12-25): connects with the access secret.
 """Local 7x24 microphone & WAV streaming client for Skydive-Agent."""
 from __future__ import annotations
 
@@ -11,6 +12,8 @@ from pathlib import Path
 from typing import AsyncIterator
 
 import websockets
+
+from encore import access
 
 
 async def iter_wav_pcm16(wav_path: str | Path, *, chunk_ms: int = 30, realtime: bool = True) -> AsyncIterator[bytes]:
@@ -100,7 +103,7 @@ def list_input_devices() -> list[str]:
 
 
 async def run_voice_client(ws_url: str = "ws://127.0.0.1:8790/v1/stream", *, wav_path: str | None = None, device: int | str | None = None, realtime: bool = True) -> None:
-    async with websockets.connect(ws_url, max_size=16 * 1024 * 1024) as ws:
+    async with websockets.connect(ws_url, max_size=16 * 1024 * 1024, additional_headers=access.headers()) as ws:
         async def recv() -> None:
             async for raw in ws:
                 if isinstance(raw, str):

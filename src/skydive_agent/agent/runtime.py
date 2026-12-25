@@ -1,3 +1,4 @@
+# Modified by the Encore project (2026-12-25): screenshot limits.
 """7x24 always-on streaming runtime with:
 a) No-CoT fast streaming model -> actions execute IMMEDIATELY line-by-line while tokens are still streaming.
 b) Post-action low-thinking model -> strict JSON deciding `task_completed`, `should_continue`, and `next_action_plan`.
@@ -70,9 +71,15 @@ class SkyDiveRuntime:
                 self.cfg.context.runs_dir,
                 session_id=self.cfg.context.desktop_memory_id,
                 include_legacy_sessions=True,
+                keep_screenshots_min=self.cfg.context.keep_screenshots_min,
+                max_screenshots_mb=self.cfg.context.max_screenshots_mb,
             )
         else:
-            self.history = HistoryStore(self.cfg.context.runs_dir)
+            self.history = HistoryStore(
+                self.cfg.context.runs_dir,
+                keep_screenshots_min=self.cfg.context.keep_screenshots_min,
+                max_screenshots_mb=self.cfg.context.max_screenshots_mb,
+            )
         self._owns_llm = llm is None
         self._owns_asr = asr is None
         self.llm: DualModeLLM = llm or UnifiedDualModeLLM(self.cfg.llm, session_id=self.history.session_id)

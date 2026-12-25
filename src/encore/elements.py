@@ -5,6 +5,7 @@ the display (0..1), so a scene means the same thing on any screen size.
 """
 from __future__ import annotations
 
+import ctypes
 import hashlib
 import math
 import sys
@@ -49,6 +50,9 @@ class Scene:
     focused: str = ""
     # How many levels of the window were read completely. Reading stops early on huge windows.
     depth_read: int = 99
+    window: str = ""          # the front window's title
+    default_button: str = ""  # the button that Return presses
+    secure_input: bool = False  # macOS says a password field somewhere has the keyboard
 
     def at(self, px: float, py: float) -> UIElement | None:
         """The smallest named control under a point."""
@@ -182,6 +186,25 @@ class MacElementSource(ElementSource):
         return None
 
     @staticmethod
+    def _secure_input() -> bool:
+        """On while a password field has the keyboard, also in apps that don't say which field that is."""
+        try:
+            carbon = ctypes.CDLL("/System/Library/Frameworks/Carbon.framework/Carbon")
+            carbon.IsSecureEventInputEnabled.restype = ctypes.c_bool
+            return bool(carbon.IsSecureEventInputEnabled())
+        except (OSError, AttributeError):
+            return False
+
+    def _window_facts(self, AS, window) -> dict:
+        title = button = ""
+        if window is not None:
+            title = str(self._attr(AS, window, "AXTitle") or "")[:120]
+            ref = self._attr(AS, window, "AXDefaultButton")
+            if ref is not None:
+                button = str(self._attr(AS, ref, "AXTitle") or self._attr(AS, ref, "AXDescription") or "")[:120]
+        return {"window": title, "default_button": button, "secure_input": self._secure_input()}
+
+    @staticmethod
     def _attr(AS, ref, name):
         err, val = AS.AXUIElementCopyAttributeValue(ref, name, None)
         return val if err == 0 else None
@@ -267,11 +290,13 @@ class MacElementSource(ElementSource):
             named = self._element(AS, a, bounds, ())
             focused = f"{a['role']}:{named.label if named else ''}"
             extra = [named] if named else []
+        window = self._window(AS, pid)
+        facts = self._window_facts(AS, window)
         if not full:
-            return Scene(app, tuple(extra), focused, 0)
+            return Scene(app, tuple(extra), focused, 0, **facts)
         depth = [0]
-        elements = tuple(self._walk(AS, self._window(AS, pid), bounds, depth))
-        return Scene(app, elements, focused, depth[0])
+        elements = tuple(self._walk(AS, window, bounds, depth))
+        return Scene(app, elements, focused, depth[0], **facts)
 
     def _hit(self, AS, root, px: float, py: float) -> UIElement | None:
         bounds = ox, oy, dw, dh = self._bounds()

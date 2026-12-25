@@ -19,8 +19,10 @@ from typing import Any
 
 import httpx
 
+from encore import access
 from encore.elements import MacElementSource
 from encore.guard import GuardedExecutor
+from encore.review import Reviewer
 
 from .actions.executor import (
     DryRunExecutor,
@@ -60,7 +62,7 @@ TOOLS: list[dict[str, Any]] = [
                 },
                 "save_path": {
                     "type": "string",
-                    "description": "Optional absolute file path to also save the captured JPEG on disk.",
+                    "description": "Optional path for a new .jpg file. An existing file is never replaced.",
                 },
                 "target": {
                     "type": "string",
@@ -143,19 +145,28 @@ TOOLS: list[dict[str, Any]] = [
     {
         "name": "computer_delegate",
         "description": (
-            "Delegate a natural-language desktop goal to a running Skydive-Agent local daemon (default http://127.0.0.1:8790), "
+            "Delegate a natural-language desktop goal to the running Encore app, if its user allows other programs, "
             "or query daemon status when `goal` is omitted."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "goal": {"type": "string", "description": "Optional natural-language task to run autonomously via Skydive-Agent."},
-                "brain_url": {"type": "string", "default": "http://127.0.0.1:8790"},
                 "timeout_s": {"type": "number", "default": 60.0},
             },
         },
     },
 ]
+
+
+def _reviewer() -> Reviewer | None:
+    """The second AI check, when this program was started with a model key. Without one, unsure actions ask the user."""
+    from .config import load_config
+    from .llm.client import UnifiedDualModeLLM
+
+    config = Path(__file__).resolve().parents[2] / "config.toml"
+    cfg = load_config(config if config.is_file() else None)
+    return Reviewer(UnifiedDualModeLLM(cfg.llm)) if cfg.llm.api_key() else None
 
 
 class SkydiveMCPServer:
@@ -180,6 +191,20 @@ class SkydiveMCPServer:
         self._latest_target: str = self._target
         self._seq = 0
         self._executors: dict[tuple[str, str], Any] = {}
+        self._guards: dict[tuple[str, str], GuardedExecutor] = {}
+
+    def _guard_for(self, target: str, serial: str) -> GuardedExecutor:
+        """The same checks Encore's own agent goes through. There is no request from the user here, only another
+        program's word for one, so nothing counts as asked for."""
+        key = (target, serial)
+        if key not in self._guards:
+            self._guards[key] = GuardedExecutor(
+                self._executor_for(target, serial),
+                elements=MacElementSource() if target == "macos" else None,
+                reviewer=_reviewer(),
+                look=lambda: self._capture(target=target, adb_serial=serial),
+            )
+        return self._guards[key]
 
     def _resolve_call_target(self, args: dict[str, Any]) -> tuple[str, str]:
         raw_t = str(args.get("target") or "").strip()
@@ -250,8 +275,11 @@ class SkydiveMCPServer:
                 note = ""
                 if save_path := str(args.get("save_path") or "").strip():
                     p = Path(save_path).expanduser().resolve()
+                    if p.suffix.lower() not in (".jpg", ".jpeg"):
+                        raise ValueError("save_path must end in .jpg")
                     p.parent.mkdir(parents=True, exist_ok=True)
-                    p.write_bytes(frame.jpeg_bytes)
+                    with p.open("xb") as fh:  # "x": never replaces a file
+                        fh.write(frame.jpeg_bytes)
                     note = f"Saved screenshot to {p}"
                 return {"content": self._frame_content(frame, note), "isError": False}
 
@@ -277,10 +305,7 @@ class SkydiveMCPServer:
                 exe = (
                     DryRunExecutor()
                     if use_dry
-                    else GuardedExecutor(
-                        self._executor_for(eff_target, eff_serial),
-                        elements=MacElementSource() if eff_target == "macos" else None,
-                    )
+                    else self._guard_for(eff_target, eff_serial)
                 )
                 if (self._latest_frame is None or self._latest_target != eff_target) and not use_dry:
                     try:
@@ -328,10 +353,14 @@ class SkydiveMCPServer:
                 return await self.handle_tool_call("computer_action", fwd)
 
             if name == "computer_delegate":
-                base = str(args.get("brain_url") or "http://127.0.0.1:8790").rstrip("/")
+                agent = access.shared()
+                if agent is None:
+                    return {"content": [{"type": "text", "text": "Encore isn't running, or its user hasn't allowed other "
+                                         "programs (allow_other_apps in config.toml)."}], "isError": True}
+                base = str(agent["url"]).rstrip("/")
                 timeout_s = float(args.get("timeout_s", 60.0))
                 goal = str(args.get("goal") or "").strip()
-                async with httpx.AsyncClient(timeout=timeout_s) as client:
+                async with httpx.AsyncClient(timeout=timeout_s, headers=access.headers()) as client:
                     if not goal:
                         resp = await client.get(f"{base}/health")
                         return {"content": [{"type": "text", "text": resp.text}], "isError": resp.status_code >= 400}

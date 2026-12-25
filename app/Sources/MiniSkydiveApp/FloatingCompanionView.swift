@@ -1,3 +1,4 @@
+// Modified by the Encore project (2026-12-25): Encore's own window, and the notice before something is sent.
 import AppKit
 import MiniSkydiveKit
 import SwiftUI
@@ -87,9 +88,9 @@ struct FloatingCompanionView: View {
             Text(vm.activeTask?.title ?? "Looking at the screen")
                 .font(.body13)
                 .foregroundStyle(Ink.quiet)
-            Text(vm.activeTask?.steps.last?.text ?? "Looking at the screen")
+            Text(vm.safetyNotice.isEmpty ? vm.activeTask?.steps.last?.text ?? "Looking at the screen" : vm.safetyNotice)
                 .font(.leadBold)
-                .foregroundStyle(Ink.text)
+                .foregroundStyle(vm.safetyNotice.isEmpty ? Ink.text : Ink.red)
         }
         .lineLimit(1)
         .truncationMode(.tail)

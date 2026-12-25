@@ -5,12 +5,14 @@
 # via `POST /v1/config`, or directly inside the Desktop App UI (macOS / Windows / Linux).
 
 [server]
-host = "127.0.0.1"  # keep on loopback: the API has no login
+host = "127.0.0.1"  # keep on loopback: the connection is not encrypted
 port = 8790
 # Browser pages from other origins (and DNS-rebinding hostnames) are refused. Native clients and the
 # built-in /console page need nothing here. Only add a web page you trust, e.g. "http://localhost:5173".
 allowed_origins = []
 allowed_hosts = []
+# Only the Encore app can use the agent. true: other programs of this user can hand it tasks too.
+allow_other_apps = false
 
 [llm]
 base_url = "https://openrouter.ai/api/v1"
@@ -36,6 +38,8 @@ compact_evicted_summary = true
 prefill_on_rollover = true
 image_token_estimate = 900
 runs_dir = "runs"
+keep_screenshots_min = 60   # older screenshots are deleted; the text log stays
+max_screenshots_mb = 25     # and never more than this in all
 
 [vad]
 # Runs locally on CPU via Silero ONNX (no GPU needed); only detected speech WAV is sent to ASR

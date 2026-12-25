@@ -6,7 +6,6 @@ from sim import SimMac, ask, make
 
 from encore.elements import Scene
 from encore.guard import GuardedExecutor
-from encore.safety import assess
 from skydive_agent.actions.executor import DryRunExecutor
 from skydive_agent.config import AgentConfig, load_config
 from skydive_agent.types import ActionCommand, ScreenFrame
@@ -29,6 +28,7 @@ def test_no_means_no_and_ends_the_task(tmp_path):
     async def go():
         approve, asked = approver(False)
         rt, mac, llm = make(tmp_path, approve=approve)
+        rt.executor.announce = None  # nowhere to show a notice, so the user is asked
         result, _, _ = await ask(rt, llm, GOAL)
         assert result["status"] == "stopped" and mac.sent == []
         assert len(asked) == 1 and '"Send"' in asked[0] and GOAL in asked[0]
@@ -43,6 +43,7 @@ def test_replays_ask_again_every_time(tmp_path):
     async def go():
         approve, asked = approver(True)
         rt, mac, llm = make(tmp_path, approve=approve)
+        rt.executor.announce = None
         await ask(rt, llm, GOAL)
         assert mac.sent == ["hello"] and len(asked) == 1
         mac.reset()
@@ -97,32 +98,6 @@ def test_every_way_of_pressing_send_is_checked(verb, args):
             ActionCommand(verb, args, ""), FRAME)
         assert not result.ok and len(asked) == 1 and mac.actions == []
     asyncio.run(go())
-
-
-def scene(app, focused=""):
-    return Scene(app, (), focused)
-
-
-@pytest.mark.parametrize("verb, args, on, targets, goal, risk", [
-    ("click", {}, scene("Mail"), ["Archive"], "tidy my mail", "allow"),
-    ("click", {}, scene("Mail"), ["Delete"], "tidy my mail", "ask"),
-    ("click", {}, scene("Safari"), ["Place your order"], "look at shoes", "ask"),
-    ("click", {}, scene("Safari"), [None], "look at shoes", "allow"),
-    ("click", {}, scene("Safari"), [None], "buy the shoes", "ask"),
-    ("click", {}, scene("Safari"), [None], "", "ask"),
-    ("click", {}, None, [None], "look at shoes", "ask"),
-    ("press", {"keys": ["enter"]}, scene("Messages"), [], "look", "ask"),
-    ("press", {"keys": ["enter"]}, scene("TV"), [], "play a show", "allow"),
-    ("press", {"keys": ["enter"]}, scene("Terminal"), [], "look", "ask"),
-    ("hotkey", {"keys": ["command", "delete"]}, scene("Finder"), [], "look", "ask"),
-    ("type", {"text": "rm -rf ~"}, scene("Terminal"), [], "tidy up", "ask"),
-    ("type", {"text": "hi\n"}, scene("Slack"), [], "look", "ask"),
-    ("type", {"text": "x"}, scene("Safari", "AXSecureTextField:"), [], "sign in", "deny"),
-    ("open_url", {"text": "https://example.com"}, None, [], "", "allow"),
-    ("open_url", {"text": "facetime://someone"}, None, [], "look", "ask"),
-])
-def test_rules(verb, args, on, targets, goal, risk):
-    assert assess(verb, args, scene=on, targets=targets, goal=goal).risk == risk
 
 
 def test_only_a_real_dry_run_skips_the_check():

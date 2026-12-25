@@ -27,6 +27,8 @@ final class MiniSkydiveViewModel: ObservableObject {
     @Published var phase: AgentPhase = .idle
     @Published var phaseLabel: String = "Listening"
     @Published var phaseDetail: String? = nil
+    /// "Send the message to Mom. Stop or Esc cancels."
+    @Published var safetyNotice = ""
     // Off until you turn it on: Live sends your screen to the model provider continuously.
     @Published var liveEnabled: Bool = false
     @Published var isSpeaking: Bool = false
@@ -156,6 +158,10 @@ final class MiniSkydiveViewModel: ObservableObject {
         refreshPermissions()
     }
 
+    /// The addresses the saved keys belong to.
+    private var appliedLLMBaseURL = ""
+    private var appliedASREndpoint = ""
+
     var parsedWSURL: URL {
         URL(string: brainWSURL.trimmingCharacters(in: .whitespacesAndNewlines))
             ?? URL(string: MiniSkydiveConstants.defaultBrainWSURL)!
@@ -221,6 +227,7 @@ final class MiniSkydiveViewModel: ObservableObject {
         connectionNote = "Starting Encore"
 
         var env: [String: String] = [:]
+        var keys: [String: String] = [:]
         if let savedDialect = defaults.string(forKey: "ms.saved.llmDialect"), !savedDialect.isEmpty {
             env["SKYDIVE_DS_LLM_DIALECT"] = savedDialect
         }
@@ -242,13 +249,13 @@ final class MiniSkydiveViewModel: ObservableObject {
         if let llmTok = KeychainStore.load(account: llmKeyAccount) {
             let cleanTok = Self.sanitizeASCIIIdentifier(llmTok)
             if !cleanTok.isEmpty {
-                env["SKYDIVE_API_TOKEN"] = cleanTok
+                keys["SKYDIVE_API_TOKEN"] = cleanTok
             }
         }
         if let asrTok = KeychainStore.load(account: asrKeyAccount) {
             let cleanAsrTok = Self.sanitizeASCIIIdentifier(asrTok)
             if !cleanAsrTok.isEmpty {
-                env["SKYDIVE_ASR_TOKEN"] = cleanAsrTok
+                keys["SKYDIVE_ASR_TOKEN"] = cleanAsrTok
             }
         }
 
@@ -256,6 +263,7 @@ final class MiniSkydiveViewModel: ObservableObject {
             let outcome = await brainLauncher.ensureRunning(
                 wsURL: wsURL,
                 extraEnv: env,
+                keys: keys,
                 onProgress: { [weak self] msg in
                     Task { @MainActor [weak self] in self?.connectionNote = msg }
                 }
@@ -281,6 +289,8 @@ final class MiniSkydiveViewModel: ObservableObject {
         guard let cfg = await SkydiveSessionClient.fetchRuntimeConfig(wsURL: parsedWSURL) else { return }
         llmDialect = cfg.llmDialect
         llmBaseURL = cfg.llmBaseURL
+        appliedLLMBaseURL = cfg.llmBaseURL
+        appliedASREndpoint = cfg.asrEndpoint
         llmModel = cfg.llmModel
         hasSavedLLMToken = cfg.llmHasToken || (KeychainStore.load(account: llmKeyAccount) != nil)
         virtualCursorEnabled = cfg.virtualCursor
@@ -305,7 +315,7 @@ final class MiniSkydiveViewModel: ObservableObject {
             comps?.queryItems = [URLQueryItem(name: "scan_adb", value: "1")]
         }
         guard let url = comps?.url,
-              let (data, resp) = try? await URLSession.shared.data(from: url),
+              let (data, resp) = try? await URLSession.shared.data(for: AgentAccess.request(url)),
               (resp as? HTTPURLResponse)?.statusCode == 200,
               let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
         let rawTarget = (obj["configured_target"] as? String) ?? "auto"
@@ -323,7 +333,7 @@ final class MiniSkydiveViewModel: ObservableObject {
         adbSerial = chosenSerial
         let url = backendHTTPBase.appendingPathComponent("v1/device")
         Task {
-            var req = URLRequest(url: url)
+            var req = AgentAccess.request(url)
             req.httpMethod = "POST"
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             let body: [String: Any] = ["device_target": chosenTarget, "adb_serial": chosenSerial]
@@ -334,8 +344,17 @@ final class MiniSkydiveViewModel: ObservableObject {
     }
 
     func openPhoneConsole() {
-        let url = backendHTTPBase.appendingPathComponent("console")
-        NSWorkspace.shared.open(url)
+        // The browser gets a link that works once, for a minute, instead of the secret.
+        let base = backendHTTPBase
+        Task {
+            var req = AgentAccess.request(base.appendingPathComponent("v1/console-code"))
+            req.httpMethod = "POST"
+            guard let (data, _) = try? await URLSession.shared.data(for: req),
+                  let code = ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["code"] as? String,
+                  var link = URLComponents(url: base.appendingPathComponent("console/open"), resolvingAgainstBaseURL: false) else { return }
+            link.queryItems = [URLQueryItem(name: "code", value: code)]
+            if let url = link.url { NSWorkspace.shared.open(url) }
+        }
     }
 
     private static func sanitizeASCIIIdentifier(_ raw: String) -> String {
@@ -347,6 +366,11 @@ final class MiniSkydiveViewModel: ObservableObject {
         return String(String.UnicodeScalarView(scalars))
     }
 
+    static func sameServer(_ a: String, _ b: String) -> Bool {
+        guard let x = URLComponents(string: a), let y = URLComponents(string: b) else { return false }
+        return x.scheme == y.scheme && x.host == y.host && x.port == y.port
+    }
+
     func applyConfig(clearLLMToken: Bool = false, clearASRToken: Bool = false) {
         llmBaseURL = Self.sanitizeASCIIIdentifier(llmBaseURL)
         llmModel = Self.sanitizeASCIIIdentifier(llmModel)
@@ -354,6 +378,18 @@ final class MiniSkydiveViewModel: ObservableObject {
         asrModel = Self.sanitizeASCIIIdentifier(asrModel)
         let newLLMTok = Self.sanitizeASCIIIdentifier(llmTokenInput)
         let newASRTok = Self.sanitizeASCIIIdentifier(asrTokenInput)
+
+        // A key belongs to the address it was entered for, so it is never sent to a new one.
+        let oldLLM = defaults.string(forKey: "ms.saved.llmBaseURL") ?? appliedLLMBaseURL
+        let oldASR = defaults.string(forKey: "ms.saved.asrEndpoint") ?? appliedASREndpoint
+        if hasSavedLLMToken, !clearLLMToken, newLLMTok.isEmpty, !Self.sameServer(oldLLM, llmBaseURL) {
+            configBanner = "Not saved. This is a new address, so enter its API key too."
+            return
+        }
+        if hasSavedASRToken, !clearASRToken, newASRTok.isEmpty, asrMode != "local", !Self.sameServer(oldASR, asrEndpoint) {
+            configBanner = "Not saved. This is a new speech address, so enter its API key too."
+            return
+        }
 
         if clearLLMToken {
             KeychainStore.delete(account: llmKeyAccount)
@@ -692,9 +728,14 @@ extension MiniSkydiveViewModel: SkydiveSessionDelegate {
         }
     }
 
+    nonisolated func sessionDidUpdateSafetyNotice(_ text: String) {
+        Task { @MainActor in self.safetyNotice = text }
+    }
+
     nonisolated func sessionDidUpdatePhase(_ phase: AgentPhase, label: String, detail: String?) {
         Task { @MainActor in
             self.phase = phase
+            if phase != .working { self.safetyNotice = "" }
             self.phaseLabel = detail?.isEmpty == false ? detail! : label
             self.phaseDetail = detail
         }

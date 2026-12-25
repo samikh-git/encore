@@ -1,3 +1,4 @@
+# Modified by the Encore project (2026-12-25): links and app names are opened exactly as they were checked.
 """Pluggable action executors + native macOS Quartz execution & Retina screen capture."""
 from __future__ import annotations
 
@@ -313,11 +314,11 @@ class MacOSExecutor:
 
         # Best-effort bring app window to foreground without blocking the fast/early pipeline for 2s
         try:
-            escaped = opened_name.replace('"', '\\"')
             await asyncio.create_subprocess_exec(
                 "osascript",
                 "-e",
-                f'tell application "{escaped}" to activate',
+                "on run argv\ntell application (item 1 of argv) to activate\nend run",
+                opened_name,  # an argument, so a name can never run as script
                 stdout=asyncio.subprocess.DEVNULL,
                 stderr=asyncio.subprocess.DEVNULL,
             )
@@ -328,11 +329,11 @@ class MacOSExecutor:
             await asyncio.sleep(self.app_open_wait_ms / 1000.0)
 
     async def _open_url(self, raw_url: str) -> None:
-        url = raw_url.strip().strip('"').strip("'")
+        from encore.safety import clean_url
+
+        url = clean_url(raw_url)  # the same reading of it that the safety check saw
         if not url:
             raise ValueError("open_url requires a non-empty URL")
-        if "://" not in url:
-            url = "https://" + url
         proc = await asyncio.create_subprocess_exec(
             "open",
             url,

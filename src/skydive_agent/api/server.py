@@ -20,11 +20,13 @@ import re
 import signal
 from contextlib import asynccontextmanager
 from typing import Any
+from urllib.parse import urlsplit
 
+from encore.access import COOKIE, Access
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
 from starlette.requests import Request
-from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response
+from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from starlette.routing import Route, WebSocketRoute
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
@@ -84,7 +86,12 @@ class SessionManager:
                 llm=session_llm,
                 asr=self.base.asr,
                 executor=self.base.executor if self.base._custom_executor else None,
-                history=HistoryStore(cfg.context.runs_dir, session_id=sid),
+                history=HistoryStore(
+                    cfg.context.runs_dir,
+                    session_id=sid,
+                    keep_screenshots_min=cfg.context.keep_screenshots_min,
+                    max_screenshots_mb=cfg.context.max_screenshots_mb,
+                ),
                 frame_provider=self.base._frame_provider,
             )
             self._sessions[sid] = rt
@@ -166,7 +173,15 @@ def _is_loopback_request(req: Request) -> bool:
     return host in ("127.0.0.1", "::1", "::ffff:127.0.0.1", "localhost", "testclient")
 
 
-def create_app(cfg: AppConfig | None = None, *, runtime: SkyDiveRuntime | None = None) -> Starlette:
+def _same_place(a: str, b: str) -> bool:
+    """May a key that was given for one address go to the other?"""
+    x, y = urlsplit(a.strip()), urlsplit(b.strip())
+    return (x.scheme, x.hostname, x.port) == (y.scheme, y.hostname, y.port)
+
+
+def create_app(
+    cfg: AppConfig | None = None, *, runtime: SkyDiveRuntime | None = None, access: Access | None = None
+) -> Starlette:
     rt = runtime or EncoreRuntime(cfg)
     sessions = SessionManager(rt)
 
@@ -174,10 +189,17 @@ def create_app(cfg: AppConfig | None = None, *, runtime: SkyDiveRuntime | None =
     async def lifespan(_app: Starlette):
         if hasattr(rt.asr, "prewarm"):
             asyncio.create_task(_safe_prewarm(rt.asr))
+        tidying = asyncio.create_task(_tidy())
         try:
             yield
         finally:
+            tidying.cancel()
             await sessions.aclose_all()
+
+    async def _tidy() -> None:
+        while True:
+            await asyncio.to_thread(rt.history.tidy)
+            await asyncio.sleep(600)
 
     async def _safe_prewarm(asr_obj: Any) -> None:
         try:
@@ -186,6 +208,11 @@ def create_app(cfg: AppConfig | None = None, *, runtime: SkyDiveRuntime | None =
             print(f"[ASR] Startup prewarm warning: {exc}", flush=True)
 
     async def health(req: Request) -> JSONResponse:
+        if access is not None:
+            seen = {k.lower(): v for k, v in req.headers.items()}
+            if not access.allows(seen):
+                proof = access.proof(seen["x-encore-challenge"]) if seen.get("x-encore-challenge") else ""
+                return JSONResponse({"ok": True}, headers={"X-Encore-Proof": proof})
         target = sessions.get(_extract_session_id(req))
         data = target.status()
         data["active_sessions"] = sessions.active_count()
@@ -267,6 +294,13 @@ def create_app(cfg: AppConfig | None = None, *, runtime: SkyDiveRuntime | None =
             cap_in["jpeg_quality"] = body.get("jpeg_quality")
 
         all_rts = [rt, *sessions._sessions.values(), *(s.runtime for s in sessions._app_sessions.values())]
+        # A key belongs to the address it was entered for. A new address needs its own.
+        new_url = _clean_ascii_field(llm_in["base_url"]) if isinstance(llm_in.get("base_url"), str) else ""
+        if new_url and not _same_place(new_url, rt.cfg.llm.base_url) and not isinstance(llm_in.get("api_key"), str):
+            llm_in["api_key"] = ""
+        new_asr = asr_in["endpoint"].strip() if isinstance(asr_in.get("endpoint"), str) else ""
+        if new_asr and not _same_place(new_asr, rt.cfg.asr.endpoint) and not isinstance(asr_in.get("api_key"), str):
+            asr_in["api_key"] = ""
         for r in all_rts:
             if isinstance(vcur_in, bool):
                 r.cfg.agent.virtual_cursor = vcur_in
@@ -488,6 +522,18 @@ def create_app(cfg: AppConfig | None = None, *, runtime: SkyDiveRuntime | None =
     async def console_page(_req: Request) -> HTMLResponse:
         return HTMLResponse(CONSOLE_HTML)
 
+    async def console_code(_req: Request) -> JSONResponse:
+        return JSONResponse({"code": access.new_code() if access is not None else ""})
+
+    async def console_open(req: Request) -> Response:
+        cookie = access.redeem(req.query_params.get("code", "")) if access is not None else ""
+        if cookie is None:
+            return PlainTextResponse("This link has expired. Open the page from Encore again.", status_code=403)
+        resp = RedirectResponse("/console", status_code=303)
+        if cookie:
+            resp.set_cookie(COOKIE, cookie, httponly=True, samesite="strict")
+        return resp
+
     async def get_device(req: Request) -> JSONResponse:
         cfg_a = rt.cfg.agent
         resolved = normalize_device_target(cfg_a.device_target)
@@ -599,6 +645,8 @@ def create_app(cfg: AppConfig | None = None, *, runtime: SkyDiveRuntime | None =
         routes=[
             Route("/console", console_page, methods=["GET"]),
             Route("/phone", console_page, methods=["GET"]),
+            Route("/console/open", console_open, methods=["GET"]),
+            Route("/v1/console-code", console_code, methods=["POST"]),
             Route("/health", health, methods=["GET"]),
             Route("/v1/shutdown", shutdown_server, methods=["POST"]),
             Route("/v1/device", get_device, methods=["GET"]),
@@ -626,6 +674,7 @@ def create_app(cfg: AppConfig | None = None, *, runtime: SkyDiveRuntime | None =
                 LocalOriginGuard,
                 allowed_hosts=rt.cfg.server.allowed_hosts,
                 allowed_origins=rt.cfg.server.allowed_origins,
+                access=access,
             )
         ],
     )

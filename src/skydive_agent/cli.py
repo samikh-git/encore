@@ -1,3 +1,4 @@
+# Modified by the Encore project (2026-12-25): takes its secrets from the app, private files.
 """CLI entrypoint for skydive-agent (`serve` | `asr-serve` | `mic` | `smoke`)."""
 from __future__ import annotations
 
@@ -54,6 +55,7 @@ def main(argv: list[str] | None = None) -> None:
         choices=["auto", "macos", "windows", "linux", "android", "phone"],
         help="Control target device: auto (host OS), macos, windows, linux, or android/phone (ADB)",
     )
+    s.add_argument("--app", action="store_true", help="Started by the Mac app: read the secrets from stdin, stop when it closes")
     s.add_argument("--adb-serial", help="Specific Android ADB serial (e.g. emulator-5554 or 192.168.1.20:5555)")
 
     a = sub.add_parser("asr-serve", help="Start Qwen3-ASR-1.7B HTTP + WS streaming ASR server")
@@ -87,14 +89,18 @@ def main(argv: list[str] | None = None) -> None:
         )
         import uvicorn
 
+        from encore import access
+
         from .api.server import create_app
 
+        os.umask(0o077)  # everything written from here on is private to this user
         cfg_arg = args.config if (args.config != "config.toml" or Path(args.config).is_file()) else None
         cfg = load_config(cfg_arg)
-        if args.host:
-            cfg.server.host = args.host
         if args.port:
             cfg.server.port = args.port
+        gate = access.start(cfg, args.app)
+        if args.host:
+            cfg.server.host = args.host
         if args.dialect:
             cfg.llm.dialect = args.dialect
         if args.llm_base_url:
@@ -124,13 +130,13 @@ def main(argv: list[str] | None = None) -> None:
                     flush=True,
                 )
                 cfg.vad.backend = "energy"
-        app = create_app(cfg)
+        app = create_app(cfg, access=gate)
         from .api.security import is_loopback_host
 
         if not is_loopback_host(cfg.server.host):
             print(
-                f"[MiniSkydive] WARNING: listening on {cfg.server.host}, not on 127.0.0.1. The API has no login: "
-                "every device that can reach this port can change the model settings and control this computer. "
+                f"[MiniSkydive] WARNING: listening on {cfg.server.host}, not on 127.0.0.1. "
+                "The connection is not encrypted, so others on the network could copy the access secret. "
                 "Use --host 127.0.0.1 unless you trust the whole network.",
                 flush=True,
             )

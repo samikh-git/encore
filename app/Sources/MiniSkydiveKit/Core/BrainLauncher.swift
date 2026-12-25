@@ -60,6 +60,8 @@ public final class BrainLauncher {
 
     private let lock = NSLock()
     private var childProcess: Process?
+    /// Open for as long as the app lives. The agent stops when it closes.
+    private var lifeline: Pipe?
 
     public init() {}
 
@@ -142,14 +144,23 @@ public final class BrainLauncher {
     public func ensureRunning(
         wsURL: URL,
         extraEnv: [String: String] = [:],
+        keys: [String: String] = [:],
         timeoutSeconds: TimeInterval = 35,
         onProgress: (@Sendable (String) -> Void)? = nil
     ) async -> StartOutcome {
         guard Self.isLocalURL(wsURL) else {
             return .alreadyRunning
         }
-        if await probeHealth(wsURL: wsURL) {
-            return .alreadyRunning
+        // An agent whose app has just quit needs a few seconds to stop.
+        let patience = Date().addingTimeInterval(8)
+        waiting: while true {
+            switch await probeHealth(wsURL: wsURL) {
+            case .ours: return .alreadyRunning
+            case .nobody: break waiting
+            case .stranger:
+                if Date() > patience { return .failed(Self.portTaken) }
+                try? await Task.sleep(nanoseconds: 300_000_000)
+            }
         }
         guard let plan = Self.resolvePlan() else {
             return .failed("Encore can’t find the part that does the work. Run install.sh in its folder, then try again.")
@@ -185,6 +196,7 @@ public final class BrainLauncher {
             if !FileManager.default.fileExists(atPath: logURL.path) {
                 FileManager.default.createFile(atPath: logURL.path, contents: nil)
             }
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: logURL.path)
             let logHandle = try FileHandle(forWritingTo: logURL)
             try logHandle.seekToEnd()
 
@@ -196,8 +208,10 @@ public final class BrainLauncher {
                 "--config", plan.configPath,
                 "--host", host,
                 "--port", String(port),
+                "--app",
             ]
             var env = ProcessInfo.processInfo.environment
+            for name in keys.keys { env[name] = nil }
             let basePath = env["PATH"] ?? "/usr/bin:/bin"
             env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:\(basePath)"
             env["PYTHONUNBUFFERED"] = "1"
@@ -213,17 +227,26 @@ public final class BrainLauncher {
             proc.environment = env
             proc.standardOutput = logHandle
             proc.standardError = logHandle
+            let pipe = Pipe()
+            proc.standardInput = pipe
+            _ = fcntl(pipe.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
+            _ = fcntl(pipe.fileHandleForWriting.fileDescriptor, F_SETFD, FD_CLOEXEC)
 
             try proc.run()
-            lock.withLock { childProcess = proc }
+            lock.withLock { childProcess = proc; lifeline = pipe }
+            try? pipe.fileHandleForReading.close()
+            // Through the pipe, so neither the secret nor a key shows up in a process list or a file.
+            try pipe.fileHandleForWriting.write(contentsOf: AgentAccess.handover(token: AgentAccess.renew(), keys: keys))
         } catch {
             return .failed("Encore’s agent could not start. \(error.localizedDescription)")
         }
 
         let deadline = Date().addingTimeInterval(timeoutSeconds)
         while Date() < deadline {
-            if await probeHealth(wsURL: wsURL) {
-                return .started
+            switch await probeHealth(wsURL: wsURL) {
+            case .ours: return .started
+            case .stranger: stopIfOwned(); return .failed(Self.portTaken)
+            case .nobody: break
             }
             let terminated = lock.withLock { !(childProcess?.isRunning ?? false) }
             if terminated {
@@ -238,24 +261,32 @@ public final class BrainLauncher {
         let proc: Process? = lock.withLock {
             let p = childProcess
             childProcess = nil
+            lifeline = nil
             return p
         }
         guard let proc, proc.isRunning else { return }
         proc.terminate()
     }
 
-    private func probeHealth(wsURL: URL) async -> Bool {
-        guard let url = Self.healthURL(from: wsURL) else { return false }
+    private enum Answer { case ours, stranger, nobody }
+    static let portTaken = "Another program is using Encore’s connection. If a second copy of Encore is open, quit it, then try again."
+
+    /// Anyone could be listening on the port. Nothing is sent there before it proves that it is the agent this app started.
+    private func probeHealth(wsURL: URL) async -> Answer {
+        guard let url = Self.healthURL(from: wsURL) else { return .nobody }
+        let challenge = AgentAccess.random()
         var req = URLRequest(url: url)
         req.timeoutInterval = 1.5
+        req.setValue(challenge, forHTTPHeaderField: "X-Encore-Challenge")
         do {
             let (_, resp) = try await URLSession.shared.data(for: req)
-            if let http = resp as? HTTPURLResponse {
-                return (200..<300).contains(http.statusCode)
-            }
-            return false
+            let proof = (resp as? HTTPURLResponse)?.value(forHTTPHeaderField: "X-Encore-Proof") ?? ""
+            let token = AgentAccess.token
+            return !token.isEmpty && proof == AgentAccess.proof(of: challenge, token: token) ? .ours : .stranger
+        } catch let error as URLError where error.code == .cannotConnectToHost || error.code == .timedOut {
+            return .nobody
         } catch {
-            return false
+            return .stranger
         }
     }
 

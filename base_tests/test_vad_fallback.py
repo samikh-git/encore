@@ -1,3 +1,4 @@
+# Modified by the Encore project (2026-12-25): writes its log to a temporary folder.
 """A fresh install without the `silero-vad` package (Windows/Linux source installs before v0.2.1)
 must still start: config.toml says backend = "silero", so make_vad falls back to the energy VAD."""
 from __future__ import annotations
@@ -7,7 +8,7 @@ import pytest
 from skydive_agent.agent.runtime import SkyDiveRuntime
 from skydive_agent.audio import vad as vad_mod
 from skydive_agent.audio.asr import MockASR
-from skydive_agent.config import AppConfig, VADConfig
+from skydive_agent.config import AppConfig, ContextConfig, VADConfig
 
 
 class _NoLLM:
@@ -25,7 +26,7 @@ class _NoLLM:
         return None
 
 
-def test_silero_backend_falls_back_to_energy_when_model_missing(monkeypatch, capsys):
+def test_silero_backend_falls_back_to_energy_when_model_missing(monkeypatch, capsys, tmp_path):
     def missing(_explicit=""):
         raise FileNotFoundError("silero_vad not installed; run `pip install --no-deps silero-vad`")
 
@@ -34,7 +35,7 @@ def test_silero_backend_falls_back_to_energy_when_model_missing(monkeypatch, cap
     assert v.backend_name == "energy"
     assert "pip install --no-deps silero-vad" in capsys.readouterr().err
     # the whole runtime (what `skydive-agent serve` builds first) must come up as well
-    rt = SkyDiveRuntime(AppConfig(), llm=_NoLLM(), asr=MockASR("x"))
+    rt = SkyDiveRuntime(AppConfig(context=ContextConfig(runs_dir=str(tmp_path))), llm=_NoLLM(), asr=MockASR("x"))
     assert rt.vad.backend_name == "energy"
 
 

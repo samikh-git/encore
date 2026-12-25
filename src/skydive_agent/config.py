@@ -53,6 +53,7 @@ class ServerConfig:
     # the local API. Empty by default: only native clients and the brain's own /console page.
     allowed_hosts: list[str] = field(default_factory=list)
     allowed_origins: list[str] = field(default_factory=list)
+    allow_other_apps: bool = False  # true: programs of this user may hand Encore tasks, with the secret in access.json
 
 
 @dataclass
@@ -106,6 +107,8 @@ class ContextConfig:
     max_summary_chars: int = 3200
     image_token_estimate: int = 900
     runs_dir: str = "runs"
+    keep_screenshots_min: float = 60.0  # screenshots older than this are deleted; the text log stays
+    max_screenshots_mb: float = 25.0    # and never more than this in all
     persistent_desktop_memory: bool = True
     desktop_memory_id: str = "desktop"
     restore_recent_memory: bool = True

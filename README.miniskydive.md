@@ -136,11 +136,12 @@ Bring **any OpenAI-compatible HTTP Vision LLM**, **OpenAI Realtime WebSocket API
 | **Project [`config.toml`](config.toml)** | Edit `dialect` (`deepseek` / `openai_realtime` / `gemini_live`), `base_url`, `model`, and `virtual_cursor` under `[llm]` and `[agent]` |
 | **Runtime HTTP API** | Live-switch without restarting via `GET` / `POST http://127.0.0.1:8790/v1/config` |
 
-> **Local API security (v0.2.1+):** the brain on `127.0.0.1:8790` refuses requests from other web pages (cross-site `fetch` / WebSocket) and DNS-rebinding hostnames, so a malicious site open in your browser cannot change the model URL or send instructions. Native clients, `curl`, and the built-in `/console` page work as before. To let a trusted web page use the API, add its origin to `[server] allowed_origins` in `config.toml` (or `SKYDIVE_ALLOWED_ORIGINS`). Keep `[server] host = "127.0.0.1"`: the API has no login.
+> **Local API security (v0.2.1+):** the brain on `127.0.0.1:8790` refuses requests from other web pages (cross-site `fetch` / WebSocket) and DNS-rebinding hostnames, so a malicious site open in your browser cannot change the model URL or send instructions. In Encore, native clients and `curl` also need the access secret (`Authorization: Bearer …`, from `~/Library/Application Support/Encore/access.json` when the agent was started by hand). To let a trusted web page use the API, add its origin to `[server] allowed_origins` in `config.toml` (or `SKYDIVE_ALLOWED_ORIGINS`). Keep `[server] host = "127.0.0.1"`: the connection is not encrypted.
 
 ```bash
 # Example 1: HTTP Vision LLM (/v1/chat/completions) + Virtual AI Cursor
 curl -X POST http://127.0.0.1:8790/v1/config \
+  -H "Authorization: Bearer $ENCORE_SECRET" \
   -H "Content-Type: application/json" \
   -d '{
     "dialect": "deepseek",
@@ -153,6 +154,7 @@ curl -X POST http://127.0.0.1:8790/v1/config \
 
 # Example 2: Full-duplex OpenAI Realtime API (or dialect="gemini_live" for Gemini Live)
 curl -X POST http://127.0.0.1:8790/v1/config \
+  -H "Authorization: Bearer $ENCORE_SECRET" \
   -H "Content-Type: application/json" \
   -d '{
     "dialect": "openai_realtime",

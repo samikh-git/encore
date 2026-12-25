@@ -1,3 +1,4 @@
+# Modified by the Encore project (2026-12-25): deletes old screenshots, private folder.
 """Persistent dual-format session memory (`history.txt` + structured `events.jsonl` + `frames/`).
 
 Every initial screenshot, post-action screenshot, user utterance/text, streamed
@@ -20,6 +21,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
+
+from encore.cleanup import make_private, prune
 
 from ..types import ActionResult, ReflectionDecision, ScreenFrame, format_ts
 
@@ -269,6 +272,8 @@ class HistoryStore:
         session_id: str | None = None,
         *,
         include_legacy_sessions: bool = False,
+        keep_screenshots_min: float = 60.0,
+        max_screenshots_mb: float = 25.0,
     ):
         self.session_id = session_id or (
             datetime.now().strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:6]
@@ -284,6 +289,9 @@ class HistoryStore:
             base_runs = _default_user_data_dir() / "runs"
             (base_runs / self.session_id / "frames").mkdir(parents=True, exist_ok=True)
         self.runs_root = base_runs
+        self._keep = {"keep_minutes": keep_screenshots_min, "max_mb": max_screenshots_mb}
+        self._since_tidy = 0
+        make_private(base_runs)
         self.session_dir = base_runs / self.session_id
         self.frames_dir = self.session_dir / "frames"
         self.history_path = self.session_dir / "history.txt"
@@ -341,6 +349,9 @@ class HistoryStore:
         fname = f"seq_{frame.seq:04d}_{label}_{stamp}.{ext}"
         fpath = self.frames_dir / fname
         fpath.write_bytes(frame.jpeg_bytes)
+        self._since_tidy += 1
+        if self._since_tidy >= 20:
+            self.tidy()
         rel = f"frames/{fname}"
         self._append_line(
             f"[{frame.ts_str}] [SCREENSHOT:{label}] seq={frame.seq} size={frame.width}x{frame.height} file={rel}"
@@ -363,6 +374,10 @@ class HistoryStore:
             mime_type=frame.mime_type,
             saved_path=str(fpath),
         )
+
+    def tidy(self) -> None:
+        self._since_tidy = 0
+        prune(self.runs_root, **self._keep)
 
     def log_user_input(self, text: str, *, source: str, ts: float | None = None) -> None:
         self._append_line(f"[{format_ts(ts)}] [USER:{source}] {text}")

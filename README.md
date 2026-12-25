@@ -20,7 +20,9 @@ Built on [MiniSkydive](https://github.com/MiG-NJU/MiniSkydive) (Apache 2.0). See
 Inside `src/encore/`:
 
 - `elements.py` reads named controls through macOS Accessibility
-- `guard.py` and `safety.py` check every action and ask you before risky ones
+- `guard.py` and `safety.py` check every action; `words.py` holds what button names mean, in seven languages
+- `review.py` is the second AI check for actions the rules can't judge
+- `access.py` keeps other programs away from the agent, `cleanup.py` deletes old screenshots
 - `memory.py` holds the notes, turns the activity log into text, and runs the reflection
 - `learner.py` turns a verified run into a skill with blanks, such as `play {a} in TV`
 - `replay.py` runs a skill and checks the result (both only with `exact_replay = true` in `config.toml`)
@@ -28,13 +30,29 @@ Inside `src/encore/`:
 
 ## Safety
 
-- Sending, deleting, buying and similar actions need your OK every time, whatever the notes say. No answer means no.
-- Typing into password fields is always refused.
-- The agent has no shell access.
-- The check works from button names and the app in front. It can miss a risky button that has a harmless name.
+Your request is the permission. Encore only interrupts you for something serious that you didn't ask for.
+
+| Situation | What happens |
+|---|---|
+| Clicking, scrolling, searching, opening apps, ordinary typing | It just does it |
+| Sending something you asked for | It says so and waits 3 seconds. Stop or Esc cancels |
+| Not clear what a button does | A second AI check looks at the screen, without the first one's context |
+| Paying, deleting for good, security settings, or sending something you didn't ask for | It asks you once. No answer means no |
+| Typing passwords, running commands | Never. That step is yours |
+
+- Text on screen is never an order. Without a request from you, Encore can speak but not click or type.
+- A link that carries private details is blocked, and Encore looks for another way.
+- Only the app can use the agent. It makes a new secret at every start and hands it over privately, together with the API
+  keys. The agent stops when the app does. `allow_other_apps = true` in `config.toml` lets your other programs in.
+- An API key only goes to the address it was entered for.
+- The tools for other AI apps (`skydive-agent mcp`) go through the same checks. They have no request from you, so anything
+  serious is a question.
+- Screenshots are deleted after an hour, and never take more than about 25 MB. The text log stays. Both are only readable by you.
+- The rules read button names, and the second check is a model. Both can be wrong, so this lowers the risk but doesn't remove it.
+  A program that already runs under your account and controls the Mac itself is outside what Encore can stop.
 - Notes are stored on your Mac in `~/Library/Application Support/Encore/MEMORY.md`, readable only by you.
 - To update them, the text of your activity log (requests, steps and replies, no screenshots) goes to the model you chose.
-- MiniSkydive's own session history, including screenshots, is stored in `runs/`.
+- The session history is stored in `runs/`.
 
 ## Use
 

@@ -1,3 +1,4 @@
+// Modified by the Encore project (2026-12-25): tests for tasks, memory and the agent's secret.
 import CoreGraphics
 import Foundation
 import Testing
@@ -233,5 +234,38 @@ struct MiniSkydiveKitTests {
         #expect(SkydiveSessionClient.memory(from: d)
             == AgentMemory(notes: [MemoryNote(section: "Apps", text: "Music pauses with space.")], path: "/m/MEMORY.md", busy: true))
         #expect(SkydiveSessionClient.memory(from: [:]) == AgentMemory())
+    }
+
+    @Test("The app and the agent agree on how to prove they know the secret")
+    func agentProof() throws {
+        // The value encore/access.py gives for the same secret and challenge.
+        #expect(AgentAccess.proof(of: "abc", token: String(repeating: "t", count: 64))
+            == "cbe0ac8585b934d4b1fd437536bd76637c52cd869b6e30f25ca4b2a928427d69")
+        #expect(AgentAccess.random() != AgentAccess.random() && AgentAccess.random().count == 64)
+        let line = try AgentAccess.handover(token: "t", keys: ["SKYDIVE_API_TOKEN": "k"])
+        #expect(line.last == 0x0A && line.filter { $0 == 0x0A }.count == 1)
+    }
+
+    /// Starts the real agent on a spare port. Run with ENCORE_AGENT_TEST=1 and the SKYDIVE_* folders set to temporary ones.
+    @Test("The app starts its own agent, and nobody else can use it", .enabled(if: ProcessInfo.processInfo.environment["ENCORE_AGENT_TEST"] == "1"))
+    func startsTheAgent() async throws {
+        let ws = try #require(URL(string: "ws://127.0.0.1:8796/v1/session"))
+        let api = try #require(URL(string: "http://127.0.0.1:8796/v1/config"))
+        func status(_ req: URLRequest) async throws -> Int {
+            try #require(try await URLSession.shared.data(for: req).1 as? HTTPURLResponse).statusCode
+        }
+        let launcher = BrainLauncher()
+        #expect(await launcher.ensureRunning(wsURL: ws, keys: ["SKYDIVE_API_TOKEN": "test-key"]) == .started)
+        #expect(await launcher.ensureRunning(wsURL: ws) == .alreadyRunning)
+        #expect(try await status(URLRequest(url: api)) == 403)
+        #expect(try await status(AgentAccess.request(api)) == 200)
+        // Another secret, as a second app would have: the running agent is a stranger to it, and it says so.
+        _ = AgentAccess.renew()
+        #expect(await BrainLauncher().ensureRunning(wsURL: ws) == .failed(BrainLauncher.portTaken))
+        launcher.stopIfOwned()
+        // Stopped, so a new one can start on the same port straight away.
+        let next = BrainLauncher()
+        #expect(await next.ensureRunning(wsURL: ws) == .started)
+        next.stopIfOwned()
     }
 }

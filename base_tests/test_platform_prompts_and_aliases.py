@@ -8,7 +8,7 @@ from typing import Any, AsyncIterator
 
 from starlette.testclient import TestClient
 
-from encore.runtime import NO_SHELL
+from encore.runtime import NO_SHELL, SCREEN_IS_DATA
 from skydive_agent.actions.android_executor import ANDROID_APP_PACKAGES
 from skydive_agent.actions.executor import DryRunExecutor
 from skydive_agent.actions.linux_executor import LINUX_APP_ALIASES
@@ -157,13 +157,13 @@ def test_hot_switch_device_endpoint_syncs_runtime_and_session_prompts(tmp_path: 
             sessions = app.state.sessions._app_sessions
             assert len(sessions) == 1
             sess = next(iter(sessions.values()))
-            assert sess.runtime.memory.system_prompt == build_system_prompt("windows") + NO_SHELL
+            assert sess.runtime.memory.system_prompt == build_system_prompt("windows") + NO_SHELL + SCREEN_IS_DATA
 
             # Switch to Android phone -> updates both base runtime and live session prompt
             r_phone = client.post("/v1/device", json={"device_target": "phone", "adb_serial": "emu-5554"})
             assert r_phone.status_code == 200 and r_phone.json()["resolved_target"] == "android"
             assert rt.memory.system_prompt == build_system_prompt("android")
-            assert sess.runtime.memory.system_prompt == build_system_prompt("android") + NO_SHELL
+            assert sess.runtime.memory.system_prompt == build_system_prompt("android") + NO_SHELL + SCREEN_IS_DATA
             epoch_after_phone = sess.runtime.memory.prefix_epoch
 
             # Idempotent switch -> does not bump prefix_epoch
@@ -175,7 +175,7 @@ def test_hot_switch_device_endpoint_syncs_runtime_and_session_prompts(tmp_path: 
             r_linux = client.post("/v1/device", json={"device_target": "linux"})
             assert r_linux.status_code == 200 and r_linux.json()["resolved_target"] == "linux"
             assert rt.memory.system_prompt == build_system_prompt("linux")
-            assert sess.runtime.memory.system_prompt == build_system_prompt("linux") + NO_SHELL
+            assert sess.runtime.memory.system_prompt == build_system_prompt("linux") + NO_SHELL + SCREEN_IS_DATA
             assert sess.runtime.memory.prefix_epoch == epoch_after_phone + 1
 
 

@@ -640,6 +640,8 @@ class SkydiveAppSession:
                 cfg.context.runs_dir,
                 session_id=memory_id,
                 include_legacy_sessions=cfg.context.persistent_desktop_memory,
+                keep_screenshots_min=cfg.context.keep_screenshots_min,
+                max_screenshots_mb=cfg.context.max_screenshots_mb,
             ),
             frame_provider=self._provide_latest_frame,
             fresh_frame_provider=self._capture_fresh_frame,
@@ -949,6 +951,10 @@ class SkydiveAppSession:
                     rec["learned"] = True
                     await self.emit("task.updated", **rec)
                 await self.send_skills()
+            elif ev.type == "safety.notice":
+                await self.emit("safety.notice", text=ev.data["text"], seconds=ev.data["seconds"])
+            elif ev.type == "safety.left_to_user":
+                await self.emit("say", text=ev.data["text"])
             elif ev.type == "reflection.started":
                 await self.set_label("Working", detail="Planning")
             elif ev.type == "history.recalling":

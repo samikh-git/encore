@@ -1,7 +1,8 @@
+# Modified by the Encore project (2026-12-25): every request needs the access secret.
 """Cross-site request guard for the local brain API (HTTP + WebSocket).
 
-The brain listens on 127.0.0.1 without a login, so every web page open in the user's browser can
-reach it. Without this guard a malicious page could POST to `/v1/config` (e.g. point `llm.base_url`
+The brain listens on 127.0.0.1, so without this guard every web page open in the user's browser can
+reach it. A malicious page could POST to `/v1/config` (e.g. point `llm.base_url`
 at its own server, which then receives the API key and the screenshots) or open `/v1/session` and
 submit instructions (cross-site request forgery / cross-site WebSocket hijacking), and a
 DNS-rebinding page could even read the responses.
@@ -14,8 +15,10 @@ Browsers label such requests, so the guard rejects them before any route runs:
   * `Sec-Fetch-Site` other than `same-origin` / `none` is refused, except top-level GET navigations
     (a link to /console), whose response only the user sees.
 
+With `access` set (always, outside tests) every request also needs the secret from `encore.access`.
+
 Native clients (macOS app, Windows/Linux companions, MCP server, curl, Python scripts) send no
-`Origin` / `Sec-Fetch-*` headers and are not affected. Rejected HTTP requests get 403; rejected
+`Origin` / `Sec-Fetch-*` headers and only need the secret. Rejected HTTP requests get 403; rejected
 WebSocket handshakes are closed before `accept`, which the server turns into HTTP 403.
 """
 from __future__ import annotations
@@ -29,6 +32,7 @@ from urllib.parse import urlsplit
 
 _DEFAULT_PORTS = {"http": 80, "https": 443, "ws": 80, "wss": 443}
 _MAX_LOGGED = 50
+_OPEN_PATHS = frozenset({"/health", "/console/open"})  # both check for themselves
 
 
 def _env_list(name: str) -> list[str]:
@@ -96,8 +100,10 @@ class LocalOriginGuard:
         *,
         allowed_hosts: Iterable[str] | str = (),
         allowed_origins: Iterable[str] | str = (),
+        access: Any = None,
     ) -> None:
         self.app = app
+        self.access = access
         hosts = [h.lower() for h in [*_as_list(allowed_hosts), *_env_list("SKYDIVE_ALLOWED_HOSTS")]]
         self.any_host = "*" in hosts
         self.allowed_hosts = {_split_host(h)[0] for h in hosts if h != "*"}
@@ -155,6 +161,9 @@ class LocalOriginGuard:
             )
             if not (trusted_origin or navigation):
                 return f"cross-site request (Sec-Fetch-Site: {site})"
+        # Being on this Mac is not enough: any program could connect. /health tells a stranger nothing.
+        if self.access is not None and scope.get("path") not in _OPEN_PATHS and not self.access.allows(headers):
+            return "no valid access secret"
         return None
 
     # -- ASGI -----------------------------------------------------------------------------------
@@ -176,8 +185,7 @@ class LocalOriginGuard:
             {
                 "error": "forbidden",
                 "detail": f"Blocked by MiniSkydive local API guard: {reason}. "
-                "Native clients are unaffected; to allow a trusted web page add its origin to "
-                "[server] allowed_origins or SKYDIVE_ALLOWED_ORIGINS.",
+                "A trusted web page needs its origin in [server] allowed_origins or SKYDIVE_ALLOWED_ORIGINS.",
             }
         ).encode()
         await send(

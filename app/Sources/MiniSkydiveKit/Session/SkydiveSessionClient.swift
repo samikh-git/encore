@@ -19,11 +19,14 @@ public protocol SkydiveSessionDelegate: AnyObject {
     func sessionDidExecuteClick(atDisplayPoint point: CGPoint)
     func sessionDidMoveVirtualCursor(atDisplayPoint point: CGPoint, verb: String)
     func sessionDidUpdateMicLevel(_ level: Float)
+    /// Something is about to be sent and can still be stopped. Empty when that is over.
+    func sessionDidUpdateSafetyNotice(_ text: String)
     func sessionDidReceiveError(code: String, message: String)
 }
 
 public extension SkydiveSessionDelegate {
     func sessionDidMoveVirtualCursor(atDisplayPoint point: CGPoint, verb: String) {}
+    func sessionDidUpdateSafetyNotice(_ text: String) {}
 }
 
 /// Clean-room WebSocket + HTTP client connecting MiniSkydive macOS UI, ScreenCaptureEngine,
@@ -180,7 +183,7 @@ public final class SkydiveSessionClient: NSObject, URLSessionWebSocketDelegate {
 
     public static func fetchRuntimeConfig(wsURL: URL) async -> BackendRuntimeConfig? {
         let url = httpBaseURL(from: wsURL).appendingPathComponent("v1/config")
-        var req = URLRequest(url: url)
+        var req = AgentAccess.request(url)
         req.timeoutInterval = 3.0
         do {
             let (data, resp) = try await URLSession.shared.data(for: req)
@@ -248,7 +251,7 @@ public final class SkydiveSessionClient: NSObject, URLSessionWebSocketDelegate {
         }
         payload["asr"] = asrPayload
 
-        var req = URLRequest(url: url)
+        var req = AgentAccess.request(url)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.timeoutInterval = 6.0
@@ -289,7 +292,7 @@ public final class SkydiveSessionClient: NSObject, URLSessionWebSocketDelegate {
 
         sessionStartTime = CFAbsoluteTimeGetCurrent()
         audioSeq = 0
-        let task = urlSession.webSocketTask(with: wsURL)
+        let task = urlSession.webSocketTask(with: AgentAccess.request(wsURL))
         task.maximumMessageSize = 32 * 1024 * 1024
         self.webSocket = task
         task.resume()
@@ -535,6 +538,10 @@ public final class SkydiveSessionClient: NSObject, URLSessionWebSocketDelegate {
                 }
             }()
             notifyMain { $0.sessionDidUpdatePhase(phase, label: label, detail: detail) }
+
+        case "safety.notice":
+            let text = (d["text"] as? String) ?? ""
+            notifyMain { $0.sessionDidUpdateSafetyNotice(text) }
 
         case "live.state":
             let on = (d["on"] as? Bool) ?? false
