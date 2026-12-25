@@ -1,0 +1,16 @@
+Encore (working title)
+
+This project is built on MiniSkydive (https://github.com/MiG-NJU/MiniSkydive),
+commit 3979e60, licensed under the Apache License 2.0. See LICENSE.
+
+From MiniSkydive: src/skydive_agent, app, base_tests, install.sh, start_app.sh,
+config.toml, pyproject.toml and README.miniskydive.md. Files changed by this
+project say so in their first lines.
+
+New in this project: src/encore and tests.
+
+ios/PhoneControl, ios/Route and ios/Native are adapted from Mobile Dive
+(https://github.com/PallavAg/mobile-dive), Copyright 2026 PallavAg, licensed
+under the Apache License 2.0. They include MIT-licensed parts of RoamRun and
+iphone-control. See ios/Licenses and the LICENSE files in ios/Native. Files
+changed by this project say so in their first lines.
