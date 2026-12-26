@@ -109,7 +109,7 @@ def read_pairs(log: Path) -> list[Pair]:
     """Every choice between two single requests. A pick that "Back" took back says nothing, so it is left out."""
     out: list[Pair] = []
     shown: dict[str, dict] = {}
-    last: dict[str, int] = {}        # the round's latest pair in `out`
+    last: dict[str, int] = {}        # where in `out` the round's latest suggestion pick is, if it was a pair
     undone: set[int] = set()
     try:
         lines: Iterable[str] = log.read_text("utf-8").splitlines()
@@ -128,7 +128,10 @@ def read_pairs(log: Path) -> list[Pair]:
         elif kind == "pick" and key in shown and shown[key].get("screen") == e.get("screen"):
             s = shown[key]
             texts, p = s.get("shown") or [], s.get("p") or []
-            if s.get("view") != "suggest" or [len(x) for x in texts] != [1, 1] or [len(x) for x in p] != [1, 1]:
+            if s.get("view") != "suggest":
+                continue                 # such as "Back" itself, which still has to find the pick before it
+            last.pop(key, None)          # "Back" undoes this pick, not an earlier one
+            if [len(x) for x in texts] != [1, 1] or [len(x) for x in p] != [1, 1]:
                 continue
             place = e.get("place")
             last[key] = len(out)

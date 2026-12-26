@@ -304,6 +304,22 @@ async def test_the_log_gives_comparisons_and_back_takes_one_back(tmp_path):
     assert report.read_pairs(tmp_path / "none") == [] and report.compare([]) == ""
 
 
+@sync
+async def test_back_leaves_an_earlier_comparison_when_the_undone_pick_was_not_one(tmp_path):
+    r = await Round().start()
+    first = r.labels
+    await r.pick(NONE)
+    options = r.p.screen.options
+    assert sorted(len(o.items) > 1 for o in options) == [False, True]   # a single request next to a group: no comparison
+    await r.pick(next(o.label for o in options if len(o.items) == 1))
+    assert r.p.screen.kind == "confirm"
+    await r.pick("Back")
+    log = tmp_path / "e.jsonl"
+    log.write_text("\n".join(json.dumps({"kind": k, "ts": 1.0, **d}) for k, d in r.logged))
+    pairs = report.read_pairs(log)
+    assert [(p.top, p.bottom, p.took) for p in pairs] == [(*first, "")]
+
+
 # --- memory
 
 NOON = time.mktime((2026, 12, 21, 12, 0, 0, 0, 0, 0))
