@@ -83,6 +83,10 @@ def main(argv: list[str] | None = None) -> None:
     if args.cmd == "serve":
         from pathlib import Path
 
+        if args.app:  # the app writes all of this to brain.log
+            from encore.stamps import stamp_output
+
+            stamp_output()
         print(
             f"[MiniSkydive] Booting local runtime (pid={os.getpid()}, python={sys.version.split()[0]}, platform={sys.platform})...",
             flush=True,

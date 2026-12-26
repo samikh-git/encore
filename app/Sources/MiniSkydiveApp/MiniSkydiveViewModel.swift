@@ -13,7 +13,7 @@ import SwiftUI
 @MainActor
 final class MiniSkydiveViewModel: ObservableObject {
     private let defaults = UserDefaults.standard
-    private let llmKeyAccount = "vision_llm_api_key"
+    let llmKeyAccount = "vision_llm_api_key"
     private let asrKeyAccount = "remote_asr_api_key"
 
     let brainLauncher = BrainLauncher()
@@ -78,6 +78,80 @@ final class MiniSkydiveViewModel: ObservableObject {
         }
     }
 
+    // Privacy
+    @Published private(set) var privateLists: [PrivateKind: PrivateList]
+    @Published private(set) var privateProviders: Bool
+    @Published private(set) var privacyProblem: String?
+    @Published private var toldAboutProviders: Bool
+
+    /// Said once: OpenRouter's usual companies may keep or train on what they get.
+    var shouldTellAboutProviders: Bool { ModelForm.isOpenRouter(modelForm.saved) && !privateProviders && !toldAboutProviders }
+
+    func dismissProviderNotice() {
+        toldAboutProviders = true
+        defaults.set(true, forKey: "ms.toldAboutProviders")
+    }
+
+    func setPrivateProviders(_ on: Bool) {
+        privacyProblem = nil
+        Task {
+            guard await SkydiveSessionClient.tellAgent(wsURL: parsedWSURL, "v1/config", method: "POST",
+                                                       ["llm": ["private_providers": on]]) else {
+                privacyProblem = "Not changed. Encore’s agent didn’t answer. Try again."
+                return
+            }
+            privateProviders = on
+            defaults.set(on, forKey: "ms.privateProviders")
+            dismissProviderNotice()
+        }
+    }
+
+    /// Everything on a list has a switch. Only what is on goes to the capture and the agent.
+    func setPrivate(_ kind: PrivateKind, _ name: String, _ on: Bool) {
+        change(kind) { list in
+            list.on.removeAll { $0 == name }
+            list.off.removeAll { $0 == name }
+            if on { list.on.append(name) } else { list.off.append(name) }
+        }
+    }
+
+    func removePrivate(_ kind: PrivateKind, _ name: String) {
+        change(kind) { list in
+            list.on.removeAll { $0 == name }
+            list.off.removeAll { $0 == name }
+        }
+    }
+
+    /// False if this isn't the address of a website.
+    func addPrivateSite(_ typed: String) -> Bool {
+        guard let site = PrivateSites.clean(typed) else { return false }
+        setPrivate(.sites, site, true)
+        return true
+    }
+
+    private func change(_ kind: PrivateKind, _ edit: (inout PrivateList) -> Void) {
+        let before = privateLists[kind]!
+        var list = before
+        edit(&list)
+        privateLists[kind] = list
+        defaults.set(list.on, forKey: kind.key)
+        defaults.set(list.off, forKey: kind.key + "Off")
+        privacyProblem = nil
+        let more = !Set(list.on).isSubset(of: before.on)
+        Task {
+            await applyPrivacy()
+            guard more, connection == .connected else { return }
+            // Pictures from before may still show it.
+            if !(await SkydiveSessionClient.tellAgent(wsURL: parsedWSURL, "v1/pictures", method: "DELETE")) {
+                privacyProblem = "It is private from now on, but recent screenshots could not be deleted. They go within an hour."
+            }
+        }
+    }
+
+    private func applyPrivacy() async {
+        await session.screenCapture.setPrivate(apps: privateLists[.apps]!.on, sites: privateLists[.sites]!.on)
+    }
+
     // Pick mode. Off until you turn it on; then the shortcut, the panel and the suggestions exist.
     @Published var pickMode: Bool {
         didSet {
@@ -94,6 +168,7 @@ final class MiniSkydiveViewModel: ObservableObject {
     @Published private(set) var pickBusy: String?
     @Published private(set) var pickReport = ""
     var onPickPanel: ((Bool) -> Void)?
+    let eyes = EyeControl()
 
     // Vision LLM / Realtime API + ASR API config
     @Published var llmDialect: String = "deepseek" // "deepseek" (HTTP VLM) | "openai_realtime"
@@ -146,6 +221,11 @@ final class MiniSkydiveViewModel: ObservableObject {
         self.routeRepliesToCaptions = defaults.bool(forKey: "ms.routeCaptions")
         self.virtualCursorEnabled = defaults.object(forKey: "ms.virtualCursor") == nil ? true : defaults.bool(forKey: "ms.virtualCursor")
         self.pickMode = defaults.bool(forKey: "ms.pickMode")
+        self.privateLists = Dictionary(uniqueKeysWithValues: PrivateKind.allCases.map { [defaults] kind in
+            (kind, PrivateList(on: defaults.stringArray(forKey: kind.key) ?? kind.usual, off: defaults.stringArray(forKey: kind.key + "Off") ?? []))
+        })
+        self.privateProviders = defaults.bool(forKey: "ms.privateProviders")
+        self.toldAboutProviders = defaults.bool(forKey: "ms.toldAboutProviders")
         self.llmDialect = defaults.string(forKey: "ms.saved.llmDialect") ?? "deepseek"
         self.llmBaseURL = defaults.string(forKey: "ms.saved.llmBaseURL") ?? ""
         self.llmModel = defaults.string(forKey: "ms.saved.llmModel") ?? ""
@@ -266,6 +346,7 @@ final class MiniSkydiveViewModel: ObservableObject {
         if let savedASRModel = defaults.string(forKey: "ms.saved.asrModel"), !savedASRModel.isEmpty {
             env["SKYDIVE_ASR_MODEL"] = savedASRModel
         }
+        env["ENCORE_PRIVATE_PROVIDERS"] = privateProviders ? "1" : "0"
         if let llmTok = KeychainStore.load(account: llmKeyAccount) {
             let cleanTok = Self.sanitizeASCIIIdentifier(llmTok)
             if !cleanTok.isEmpty {
@@ -292,6 +373,7 @@ final class MiniSkydiveViewModel: ObservableObject {
             case .alreadyRunning, .started:
                 self.connectionNote = nil
                 await self.syncConfigFromBackend()
+                await self.applyPrivacy()
                 self.session.connect(
                     liveOn: self.liveEnabled,
                     driveMode: self.driveMode,
@@ -523,19 +605,23 @@ final class MiniSkydiveViewModel: ObservableObject {
         pickScreen = nil
         pickBusy = "Looking at what you could ask"
         onPickPanel?(true)
+        eyes.beginRound()
         session.openPick()
     }
 
-    func pick(_ place: Int) {
+    func pick(_ place: Int, by: String = "hand") {
         guard pickOpen, pickBusy == nil, let screen = pickScreen, screen.has(place) else { return }
         if screen.runs(place) {
             guard hasAccessToAct() else { return closePick() }  // the bar says which permission is missing
+            eyes.picked(place, on: screen, byEye: by == "eyes")
             hidePick()
             onWillRunTask?()
         } else {
+            eyes.picked(place, on: screen, byEye: by == "eyes")
             pickBusy = screen.title  // until the next screen, so a second press does nothing
+            eyes.show(nil)
         }
-        session.choosePick(place, screen: screen.id)
+        session.choosePick(place, screen: screen.id, by: by)
     }
 
     func closePick() {
@@ -550,6 +636,7 @@ final class MiniSkydiveViewModel: ObservableObject {
         pickOpen = false
         pickScreen = nil
         pickBusy = nil
+        eyes.endRound()
         onPickPanel?(false)
     }
 
@@ -758,6 +845,8 @@ final class MiniSkydiveViewModel: ObservableObject {
         hotkeys.onToggleDrawMode = { [weak self] in
             Task { @MainActor [weak self] in self?.overlay.toggleDrawMode() }
         }
+        eyes.onPick = { [weak self] in self?.pick($0, by: "eyes") }
+        eyes.openPrivacy = { [weak self] in self?.openPrivacyPane("Privacy_Camera") }
         hotkeys.onOpenPick = { [weak self] in
             Task { @MainActor [weak self] in self?.openPick() }
         }
@@ -813,8 +902,8 @@ extension MiniSkydiveViewModel: SkydiveSessionDelegate {
     nonisolated func sessionDidReceivePick(_ event: PickEvent) {
         Task { @MainActor in
             switch event {
-            case .busy(let text): if self.pickOpen { self.pickBusy = text }
-            case .screen(let screen): if self.pickOpen { self.pickBusy = nil; self.pickScreen = screen }
+            case .busy(let text): if self.pickOpen { self.pickBusy = text; self.eyes.show(nil) }
+            case .screen(let screen): if self.pickOpen { self.pickBusy = nil; self.pickScreen = screen; self.eyes.show(screen) }
             // "reopened" is about the round before this one.
             case .closed(let reason): if self.pickOpen, reason != "reopened", reason != "user" { self.hidePick() }
             case .report(let text): self.pickReport = text
@@ -950,4 +1039,17 @@ extension MiniSkydiveViewModel: SkydiveSessionDelegate {
             )
         }
     }
+}
+
+/// What the user keeps out of Encore's sight, and what of it is switched off for now.
+struct PrivateList: Equatable {
+    var on: [String]
+    var off: [String]
+    var all: [String] { on + off }
+}
+
+enum PrivateKind: CaseIterable {
+    case apps, sites
+    var key: String { self == .apps ? PrivateApps.key : PrivateSites.key }
+    var usual: [String] { self == .apps ? PrivateApps.usual : [] }
 }

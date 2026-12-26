@@ -14,6 +14,8 @@ from typing import Any, Awaitable, Callable, Protocol
 
 from PIL import Image
 
+from encore import privacy
+
 from ..types import ActionCommand, ActionResult, ScreenFrame
 from .esc_monitor import SYNTHETIC_EVENT_TAG
 
@@ -691,6 +693,14 @@ def capture_macos_screen(*, max_edge: int = 896, jpeg_quality: int = 65, seq: in
     if sys.platform != "darwin":
         raise RuntimeError("capture_macos_screen is only available on macOS")
 
+    # Unlike the app's own capture, this one can't leave a window out. Checked on both sides of the picture.
+    privacy.check_picture()
+    frame = _capture_whole_screen(max_edge=max_edge, jpeg_quality=jpeg_quality, seq=seq)
+    privacy.check_picture()
+    return frame
+
+
+def _capture_whole_screen(*, max_edge: int, jpeg_quality: int, seq: int) -> ScreenFrame:
     frame = _capture_via_quartz(max_edge=max_edge, jpeg_quality=jpeg_quality, seq=seq)
     if frame is not None:
         return frame

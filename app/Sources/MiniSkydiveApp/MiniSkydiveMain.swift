@@ -5,37 +5,25 @@ import MiniSkydiveKit
 import SwiftUI
 
 /// Borderless, draggable, non-activating floating NSPanel hosting Encore's input line.
-final class FloatingBarPanel: NSPanel {
+final class FloatingBarPanel: FloatingPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 
-    init(contentRect: NSRect) {
-        super.init(
-            contentRect: contentRect,
-            styleMask: [.borderless, .nonactivatingPanel],
-            backing: .buffered,
-            defer: false
-        )
-        level = .floating
+    override init(contentRect: NSRect) {
+        super.init(contentRect: contentRect)
         sharingType = .readOnly
-        isOpaque = false
-        backgroundColor = .clear
         hasShadow = false
-        isMovableByWindowBackground = true
-        hidesOnDeactivate = false
-        isReleasedWhenClosed = false
-        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
     }
 }
 
 @MainActor
 final class MiniSkydiveAppDelegate: NSObject, NSApplicationDelegate {
-    private let vm = MiniSkydiveViewModel()
+    let vm = MiniSkydiveViewModel()
     private var statusItem: NSStatusItem?
     private var statusMenu: NSMenu?
-    private var floatingPanel: FloatingBarPanel?
+    private(set) var floatingPanel: FloatingBarPanel?
     private var pickPanel: PickPanel?
-    private var settingsWindow: NSWindow?
+    private(set) var settingsWindow: NSWindow?
     private var tasksWindow: NSWindow?
     private var lastOtherApp: NSRunningApplication?
     private var editKeyMonitor: Any?
@@ -57,7 +45,7 @@ final class MiniSkydiveAppDelegate: NSObject, NSApplicationDelegate {
             guard let self else { return }
             if show {
                 if self.pickPanel == nil { self.pickPanel = PickPanel(vm: self.vm) }
-                self.pickPanel?.present()
+                self.pickPanel?.present(byEye: self.vm.eyes.isOn)
             } else {
                 self.pickPanel?.orderOut(nil)
             }
@@ -72,15 +60,7 @@ final class MiniSkydiveAppDelegate: NSObject, NSApplicationDelegate {
             MainActor.assumeIsolated { self?.lastOtherApp = app }
         }
 
-        // Keep the Floating Bar clickable above the full-screen Metal ink canvas during Draw mode (⌥D)
-        vm.overlay.model.$drawModeActive
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] drawing in
-                self?.floatingPanel?.level = drawing
-                    ? NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 1)
-                    : .floating
-            }
-            .store(in: &cancellables)
+        keepBarAboveDrawing()
 
         // Reflect active/idle state on menu bar accessibility label
         vm.$phase
@@ -93,6 +73,18 @@ final class MiniSkydiveAppDelegate: NSObject, NSApplicationDelegate {
             .store(in: &cancellables)
 
         vm.startApp()
+    }
+
+    /// Keep the Floating Bar clickable above the full-screen Metal ink canvas during Draw mode (⌥D)
+    func keepBarAboveDrawing() {
+        vm.overlay.model.$drawModeActive
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] drawing in
+                self?.floatingPanel?.level = drawing
+                    ? NSWindow.Level(rawValue: NSWindow.Level.screenSaver.rawValue + 1)
+                    : FloatingPanel.restingLevel
+            }
+            .store(in: &cancellables)
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -261,7 +253,7 @@ final class MiniSkydiveAppDelegate: NSObject, NSApplicationDelegate {
     /// The sheet plus room for its shadow.
     private let panelWidth = Grid8.barWidth + 40
 
-    private func setupFloatingPanel() {
+    func setupFloatingPanel() {
         let screen = NSScreen.main ?? NSScreen.screens.first
         let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let width = panelWidth

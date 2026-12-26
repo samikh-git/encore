@@ -1912,7 +1912,7 @@ async fn start_stream(link: &mut Link) -> Result<Stream, String> {
     };
     let ssrc = uuid::Uuid::new_v4().as_u128() as u32;
     let video_started = match audio_started.and_then(|_| build_screen_video_offer(&call(), &call_info(), ssrc).map_err(|e| format!("video offer: {e:?}"))) {
-        Ok(offer) => match tokio::time::timeout(STREAM_START, display.start_media_stream(build_start_video_parameters(&ours, video.local_port(), &theirs, VIDEO_SENDER_PORT, offer, SUPPORTED_FEATURES, shown, session))).await {
+        Ok(offer) => match tokio::time::timeout(STREAM_START, display.start_media_stream(build_start_video_parameters(&ours, video.local_port(), &theirs, VIDEO_SENDER_PORT, flight_rate::limited(offer), SUPPORTED_FEATURES, shown, session))).await {
             Ok(started) => started.map_err(|e| format!("video start: {e:?}")),
             Err(_) => Err("video start: no answer".into()),
         },
@@ -3252,14 +3252,14 @@ pub unsafe extern "C" fn sky_watch_open(device: *const RRDevice) -> *mut SkyWatc
 
 /// # Safety
 /// One reader on an 8 MiB stack. Bytes are valid only during deliver.
-/// Returns zero for idle, negative on disconnect. A rejected frame requests a keyframe.
+/// The last value is the frame's RTP timestamp. Returns zero for idle, negative on disconnect. A rejected frame requests a keyframe.
 #[no_mangle]
 pub unsafe extern "C" fn sky_watch_read(reader:*mut SkyWatch, ctx:*mut std::ffi::c_void,
-    deliver: extern "C" fn(*mut std::ffi::c_void,*const u8,usize)->bool)->i32 {
+    deliver: extern "C" fn(*mut std::ffi::c_void,*const u8,usize,u32)->bool)->i32 {
     let Some(w)=(unsafe{reader.as_mut()}) else{return -1};
     match w.watch.frame() {
         Ok(Some(f)) => {
-            if !deliver(ctx,f.data.as_ptr(),f.data.len()) {w.wanted.store(true,Ordering::Relaxed);}
+            if !deliver(ctx,f.data.as_ptr(),f.data.len(),f.stamp) {w.wanted.store(true,Ordering::Relaxed);}
             1
         }
         Ok(None)=>0,
@@ -3285,5 +3285,7 @@ mod flight_screen;
 mod flight_pair;
 #[path = "Image.rs"]
 mod flight_image;
+#[path = "Rate.rs"]
+mod flight_rate;
 #[path = "Reach.rs"]
 mod flight_reach;

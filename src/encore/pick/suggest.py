@@ -1,4 +1,4 @@
-"""What to offer: likely requests, scored by habit and by the model, laid out on three places."""
+"""What to offer: likely requests, scored by habit and by the model, two at a time."""
 from __future__ import annotations
 
 import asyncio
@@ -15,7 +15,7 @@ from ..elements import STABLE_ROLES, Scene, norm
 from ..memory import _SECRET
 from ..skill import clean_request
 
-PLACES = 3              # the fourth place is always "None of these"
+PLACES = 2              # two to compare; the third place is always "Neither"
 MAX_CANDIDATES = 12
 OWN_PLACE = 0.2         # a request at least this likely isn't hidden in a group
 HABIT_HALF = 10         # after this many requests in an app, habit counts as much as the model
@@ -280,7 +280,8 @@ def combine(model: Iterable[Candidate], habit: dict[str, float], share: float, *
 # --- layout
 
 def arrange(cands: Sequence[Candidate], places: int = PLACES) -> tuple[list[Option], list[Candidate]]:
-    """Fills the places. Returns them with what didn't fit, which comes next after "None of these"."""
+    """Fills the places with groups where needed, so that what is left after a "Neither" is found in few picks.
+    Returns them with what didn't fit, which comes next after "Neither"."""
     def one(c: Candidate) -> Option:
         return Option(c.text, [c])
 
@@ -316,6 +317,12 @@ def arrange(cands: Sequence[Candidate], places: int = PLACES) -> tuple[list[Opti
             options.append(Option(label, items, ", ".join(c.text for c in items[:2])))
     options.sort(key=lambda o: -o.p)
     return options, []
+
+
+def pair(cands: Sequence[Candidate]) -> tuple[list[Option], list[Candidate]]:
+    """The two likeliest requests, each by itself, so that a pick says which of two the user prefers. Then what is left."""
+    cands = sorted(cands, key=lambda c: -c.p)
+    return [Option(c.text, [c]) for c in cands[:2]], cands[2:]
 
 
 # --- letters

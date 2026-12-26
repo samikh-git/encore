@@ -1,6 +1,6 @@
 // Adapted from Mobile Dive (Apache-2.0), FlightDriver.swift and FlightModel.swift.
-// Changed: only opens an app and sends one checked tap. Every tap names the
-// process it is meant for.
+// Changed: installs the control files, takes screenshots, opens apps, and sends
+// touches and keys. Each input names the process it is meant for.
 import CoreGraphics
 import Foundation
 
@@ -26,10 +26,12 @@ final class FlightDriver: @unchecked Sendable {
 
     private let hands = DispatchQueue(label: "Encore • input", qos: .userInitiated)
     private let eyes = DispatchQueue(label: "Encore • front app", qos: .userInitiated)
+    private let list = DispatchQueue(label: "Encore • app names", qos: .userInitiated)
     /// Raised to end a native call early. The library reads it from its own threads.
     let stopFlag = UnsafeMutablePointer<UInt8>.allocate(capacity: 1)
     private var device: OpaquePointer?      // Set on `hands` before `eyes` first runs.
     private var context: OpaquePointer?     // Only touched on `eyes`.
+    private var names: OpaquePointer?       // Only touched on `list`.
     private let lock = NSLock()
     private var cancelled = false
     private var pose: ScreenPose?
@@ -103,8 +105,23 @@ final class FlightDriver: @unchecked Sendable {
         }
     }
 
+    /// The live picture, started on first use. It ends with `rest` or with the connection.
+    private var live: LiveScreen?
+    func watch() async -> LiveScreen? {
+        await run(on: hands) { [self] in
+            guard !stopped, let device else { return nil }
+            if live == nil { live = LiveScreen(); live?.start(device) }
+            return live
+        }
+    }
+    func rest() async { await run(on: hands) { [self] in live?.stop(); live = nil } }
+
     func close() async {
         stop()
+        await rest()
+        await run(on: list) { [self] in
+            if let names { flight_names_free(names); self.names = nil }
+        }
         await run(on: eyes) { [self] in
             if let context { flight_context_free(context); self.context = nil }
         }
@@ -123,16 +140,83 @@ final class FlightDriver: @unchecked Sendable {
         }
     }
 
-    private struct Front: Decodable { let ok: Bool; var pid: Int32? }
+    // MARK: Installing Apple's control files
+
+    /// What Apple has to sign for this iPhone. Checks the files again first.
+    func appleRequest(_ files: URL) async -> Data? {
+        await run(on: hands) { [self] in
+            guard !stopped, let device else { return nil }
+            var bytes: UnsafeMutablePointer<UInt8>?
+            var count = 0
+            let status = flight_image_request(device, files.path, &bytes, &count)
+            defer { if let bytes { flight_image_free(bytes, count) } }
+            guard status == 1, !stopped, let bytes, (1...262_144).contains(count) else { return nil }
+            return Data(bytes: bytes, count: count)
+        }
+    }
+    /// Sent once. The library looks at what is installed right before and after.
+    func install(_ files: URL, ticket: Data) async -> SupportReceipt {
+        await run(on: hands) { [self] in
+            guard !stopped, let device, (1...1_048_576).contains(ticket.count) else { return .unknown }
+            let status = ticket.withUnsafeBytes { raw in
+                flight_image_install(device, files.path, raw.bindMemory(to: UInt8.self).baseAddress, raw.count)
+            }
+            return SupportReceipt(rawValue: status) ?? .unknown
+        }
+    }
+
+    private struct Front: Decodable { let ok: Bool; var pid: Int32?; var reason: String? }
+    /// Why iOS last didn't say what is in front. A fixed word, for the log.
+    private(set) var frontProblem: String?
     /// The process in front, or nil when iOS doesn't say.
     func front(budget: UInt32 = 950) async -> Int32? {
         await run(on: eyes) { [self] in
             guard !stopped, let device, let context,
                   let raw = flight_context_read(context, device, budget) else { return nil }
             defer { rr_string_free(raw) }
-            guard let answer = try? JSONDecoder().decode(Front.self, from: Self.bytes(raw)), answer.ok else { return nil }
+            guard let answer = try? JSONDecoder().decode(Front.self, from: Self.bytes(raw)), answer.ok else {
+                frontProblem = (try? JSONDecoder().decode(Front.self, from: Self.bytes(raw)))?.reason ?? "unreadable"
+                return nil
+            }
             return answer.pid
         }
+    }
+
+    /// The screen as iOS draws it, in PNG. No screen sharing starts.
+    func screenshot() async -> Data? {
+        await run(on: hands) { [self] in
+            guard !stopped, let device else { return nil }
+            var count = 0
+            guard let bytes = rr_device_screenshot(device, &count, nil) else { return nil }
+            defer { rr_bytes_free(bytes, count) }
+            return (1...50_000_000).contains(count) ? Data(bytes: bytes, count: count) : nil
+        }
+    }
+
+    /// Reads the names of the installed apps. They stay on this phone.
+    func loadNames() async -> Bool {
+        await run(on: list) { [self] in
+            guard !stopped, let device else { return false }
+            if names == nil { names = flight_names_new() }
+            return flight_names_load(names, device)
+        }
+    }
+    private func named(_ ask: @escaping @Sendable (OpaquePointer, OpaquePointer) -> UnsafeMutablePointer<CChar>?) async -> String? {
+        await run(on: list) { [self] in
+            guard !stopped, let device, let names, let raw = ask(names, device) else { return nil }
+            defer { rr_string_free(raw) }
+            return String(decoding: Self.bytes(raw), as: UTF8.self)
+        }
+    }
+    /// The identifier of the one app with this name.
+    func app(named name: String) async -> String? {
+        await named { names, device in name.withCString { flight_resolve_application(names, device, $0) } }
+    }
+    /// The app a process belongs to, or "home". Nil when iOS doesn't say.
+    func identify(_ process: Int32) async -> String? { await named { flight_identify($0, $1, process) } }
+    /// Puts the app a process belongs to in front again. False when nothing happened.
+    func bringBack(_ process: Int32) async -> Bool {
+        await named { flight_bring_back($0, $1, process) }.map { $0.contains("\"ok\":true") } ?? false
     }
 
     // MARK: Acting
@@ -146,17 +230,42 @@ final class FlightDriver: @unchecked Sendable {
         }
     }
 
-    /// One tap, sent only if `process` is in front, and never sent twice.
-    /// `point` is a fraction of the upright screen.
-    func tap(_ point: CGPoint, in process: Int32) async -> Outcome {
-        guard (0.02...0.98).contains(point.x), (0.02...0.98).contains(point.y) else { return .failed(.failed) }
+    enum Input: Equatable, Sendable {
+        case tap(CGPoint), hold(CGPoint)
+        case swipe(CGPoint, CGPoint, milliseconds: UInt32)
+        /// Keys of a US keyboard. Everything else is pasted.
+        case type(String), paste(String)
+        case home
+
+        static func typeable(_ text: String) -> Bool { text.unicodeScalars.allSatisfy { (32...126).contains($0.value) || [8, 10].contains($0.value) } }
+        fileprivate var points: [CGPoint] {
+            switch self { case .tap(let p), .hold(let p): [p]; case .swipe(let a, let b, _): [a, b]; default: [] }
+        }
+    }
+
+    func tap(_ point: CGPoint, in process: Int32) async -> Outcome { await send(.tap(point), in: process) }
+
+    /// One input, sent only if `process` is in front, and never sent twice.
+    /// Points are fractions of the upright screen.
+    func send(_ input: Input, in process: Int32) async -> Outcome {
+        guard input.points.allSatisfy({ (0.005...0.995).contains($0.x) && (0.005...0.995).contains($0.y) }) else { return .failed(.failed) }
         guard await front() == process else { return .wrongApp }
         return await run(on: hands) { [self] in
             guard !stopped, let device else { return .failed(.failed) }
             // A folding phone has two touch panels, and one may be turned.
             let screen = lock.withLock { pose }
-            let spot = screen.map { $0.folds ? $0.touch(point) : point } ?? point
-            let receipt = TapReceipt.consume(rr_device_tap(device, spot.x, spot.y)) { rr_string_free($0) }
+            func place(_ p: CGPoint) -> CGPoint { screen.map { $0.folds ? $0.touch(p) : p } ?? p }
+            let answer: UnsafeMutablePointer<CChar>?
+            switch input {
+            case .tap(let p): let p = place(p); answer = rr_device_tap(device, p.x, p.y)
+            // A drag that stays where it is.
+            case .hold(let p): let p = place(p); answer = rr_device_swipe(device, p.x, p.y, p.x, p.y, 900)
+            case .swipe(let a, let b, let ms): let a = place(a), b = place(b); answer = rr_device_swipe(device, a.x, a.y, b.x, b.y, ms)
+            case .type(let text): answer = rr_device_type(device, text)
+            case .paste(let text): answer = rr_device_paste(device, text)
+            case .home: answer = rr_device_button(device, "home")
+            }
+            let receipt = TapReceipt.consume(answer) { rr_string_free($0) }
             return receipt == .accepted ? .tapped : .failed(receipt)
         }
     }

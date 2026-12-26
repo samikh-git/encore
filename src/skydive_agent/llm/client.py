@@ -207,6 +207,16 @@ class UnifiedDualModeLLM:
     def _is_openrouter(self) -> bool:
         return (urlsplit(self.cfg.base_url or "").hostname or "").lower() == "openrouter.ai"
 
+    def _hosts(self) -> dict[str, Any]:
+        """Which companies behind OpenRouter may answer. Private: only those that neither keep nor train on what they get."""
+        return _FAST_HOSTS | ({"data_collection": "deny", "zdr": True} if self.cfg.private_providers else {})
+
+    def _problem(self, what: str, status: int, body: str) -> str:
+        if status == 404 and self.cfg.private_providers and self._is_openrouter():
+            return ("No private provider offers this model at a price Encore accepts. Choose another model, or turn off "
+                    "Private providers in Settings, Model.")
+        return f"{what} HTTP {status}: {body[:300]}"
+
     def _supports_template_kwargs(self) -> bool:
         d = (self.cfg.dialect or "").strip().lower()
         u = (self.cfg.base_url or "").strip().lower()
@@ -232,7 +242,7 @@ class UnifiedDualModeLLM:
             payload["chat_template_kwargs"] = template_kwargs
         elif self._is_openrouter():
             payload["reasoning"] = {"enabled": False}
-            payload["provider"] = _FAST_HOSTS
+            payload["provider"] = self._hosts()
         return payload
 
     def build_low_reflect_payload(self, messages: list[dict[str, Any]]) -> dict[str, Any]:
@@ -256,7 +266,7 @@ class UnifiedDualModeLLM:
             payload["chat_template_kwargs"] = template_kwargs
         elif self._is_openrouter():
             payload["reasoning"] = {"effort": self.cfg.reflect_reasoning_effort}
-            payload["provider"] = _FAST_HOSTS
+            payload["provider"] = self._hosts()
         return payload
 
     async def stream_fast_action(self, messages: list[dict[str, Any]]) -> AsyncIterator[str]:
@@ -296,7 +306,7 @@ class UnifiedDualModeLLM:
                         continue
                     if resp.status_code >= 400:
                         body = (await resp.aread()).decode("utf-8", errors="replace")[:300]
-                        raise RuntimeError(f"Fast action LLM HTTP {resp.status_code}: {body}")
+                        raise RuntimeError(self._problem("Fast action LLM", resp.status_code, body))
                     self._uploaded_img_keys.update(newly_sent)
                     async for line in resp.aiter_lines():
                         if not line or not line.startswith("data:"):
@@ -364,7 +374,7 @@ class UnifiedDualModeLLM:
         assert resp is not None
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
         if resp.status_code >= 400:
-            raise RuntimeError(f"Reflection LLM HTTP {resp.status_code}: {resp.text[:300]}")
+            raise RuntimeError(self._problem("Reflection LLM", resp.status_code, resp.text))
         data = resp.json()
         usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
         self.last_usage = usage
@@ -423,7 +433,7 @@ class UnifiedDualModeLLM:
         payload = self.build_low_reflect_payload(messages) | {"max_tokens": max_tokens}
         resp = await self._client.post(self._endpoint(), headers=self._headers(), json=payload)
         if resp.status_code >= 400:
-            raise RuntimeError(f"The model answered HTTP {resp.status_code}")
+            raise RuntimeError(self._problem("The model answered", resp.status_code, "").rstrip(": "))
         data = resp.json()
         self.last_usage = data["usage"] if isinstance(data.get("usage"), dict) else {}
         choices = data.get("choices") or [{}]

@@ -19,15 +19,17 @@ settings:
     CURRENT_PROJECT_VERSION: 1
     ENABLE_USER_SCRIPT_SANDBOXING: YES
     DEAD_CODE_STRIPPING: YES
+    SWIFT_OPTIMIZATION_LEVEL: '-O'   # In test builds too: the live picture is read behind other apps, where time is short.
 targets:
   Encore:
     type: application
     platform: iOS
-    sources: [App, PhoneControl]
+    sources: [App, Brain, PhoneControl, Island/Shared.swift, ../app/Sources/MiniSkydiveKit/Core/KeyTransfer.swift]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(ENCORE_BUNDLE_ID)
         SWIFT_OBJC_BRIDGING_HEADER: PhoneControl/Bridge.h
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         LIBRARY_SEARCH_PATHS: $(inherited) $(SRCROOT)/build
     info:
       path: build/Encore-Info.plist
@@ -39,15 +41,40 @@ targets:
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
-        NSLocalNetworkUsageDescription: Encore finds this iPhone's own control service. It doesn't connect to other devices.
+        NSLocalNetworkUsageDescription: Encore finds this iPhone's own control service, and gets your AI key from Encore on your Mac if you ask for that.
+        NSCameraUsageDescription: Encore scans the code on your Mac to get your AI key. No picture is kept.
         NSBonjourServices: ["_remotepairing-pairable-host._tcp", "_remotepairing._tcp"]
-        BGTaskSchedulerPermittedIdentifiers: ["$(PRODUCT_BUNDLE_IDENTIFIER).pairing.*"]
+        BGTaskSchedulerPermittedIdentifiers: ["$(PRODUCT_BUNDLE_IDENTIFIER).pairing.*", "$(PRODUCT_BUNDLE_IDENTIFIER).task.*"]
+        NSSupportsLiveActivities: true
+        NSContactsUsageDescription: Encore uses the names of your contacts to understand who you mean when you talk. They stay on this iPhone, except names that sound like what you said.
+        NSMicrophoneUsageDescription: Encore listens after you tap Talk, also in other apps, until you turn it off. Your iPhone turns the speech into text itself, and the sound isn't kept.
+        NSSpeechRecognitionUsageDescription: Encore turns what you say into text on this iPhone.
+        UIBackgroundModes: [audio]
     dependencies:
       - sdk: SystemConfiguration.framework
       - sdk: Security.framework
       - sdk: NetworkExtension.framework
       - framework: build/libroamrun_device.a
         embed: false
+      - target: EncoreIsland
+        embed: true
+  EncoreIsland:
+    type: app-extension
+    platform: iOS
+    sources: [Island, App/Swiss.swift]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(ENCORE_BUNDLE_ID).island
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+    info:
+      path: build/EncoreIsland-Info.plist
+      properties:
+        CFBundleDisplayName: Encore
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
 schemes:
   Encore:
     build:

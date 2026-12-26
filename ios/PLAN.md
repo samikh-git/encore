@@ -1,6 +1,8 @@
 # Encore for iPhone: plan for the VPN version
 
-Status: not started. Written 25 December 2026.
+Status: steps 1 to 3 done. Step 4 (Encore's own VPN) waits; Clash Mi is used meanwhile. Steps 5 to 10 are
+built in part or in full, and none has fully passed its "Done when" test yet. Written 25 December 2026, updated
+26 December.
 
 **Goal:** Encore runs on the iPhone alone. You ask for something, it sees the screen, taps and types
 in other apps, and gets faster at things it has done before.
@@ -12,25 +14,30 @@ back to the phone, where Apple's developer controls carry them out. The VPN carr
 
 | Part | State |
 |---|---|
-| Pairing, connecting, opening an app, tapping | Written, never run on an iPhone |
-| Encore's own VPN (`Route`) | Written, never run on an iPhone |
-| Library that talks to Apple's controls (`Native`) | Never compiled here |
-| Test screens and Calculator test | Written; screens checked as images only |
-| Swipe, type, paste, screenshot, list of on-screen items | In the library, not connected to the app |
-| Installing Apple's control files from the phone | In the library, not connected to the app |
-| AI, voice, safety checks, learning | Mac only |
+| Pairing, connecting, opening an app, tapping | Works on an iPhone 16 Pro, iOS 27.2.1, through Clash Mi: 10 of 10 runs |
+| Encore's own VPN (`Route`) | Builds in Xcode 27.3, never run on an iPhone |
+| Library that talks to Apple's controls (`Native`) | Connecting, tapping, typing and live video work on the iPhone. Installing the control files hasn't run there |
+| Calculator test | Passed on the iPhone, 10 of 10 (step 3) |
+| Screenshot, scroll, Home, opening apps, long press | Work on the iPhone |
+| Typing and pasting | Typing works in Settings' search. Pasting not seen yet |
+| Live screen video, also behind other apps | Works on the iPhone. It replaced pausing for screenshots |
+| Assistant loop, safety checks, second AI check | Work on the iPhone with the real AI. One run each: a multiplication in Calculator 13.5 s (was 27.3), a Bluetooth search in Settings 13.1 s (was 18.9) |
+| Dynamic Island: progress, questions | Works on the iPhone. Its buttons haven't been pressed yet |
+| Installing Apple's control files from the phone | Connected and tested on the Mac, never run on an iPhone |
+| Voice and talk back | Built. Names work in real use; several cases not checked (step 8) |
+| Learning | Plain notes and the review after a task are built. A faster repeat is not shown (step 9) |
+| Key from the Mac | A made-up key arrived. Camera scan and real key not checked (step 7) |
 
-## Decisions for you
+## Decisions
 
-1. **When to pay the $99.** Encore's own VPN needs Apple's paid membership.
-   - *Recommended:* test first with a free account and the free Clash Mi VPN app, then pay once
-     a tap works. This route is unconfirmed. If only the Clash Mi link fails, that says nothing about
-     Encore's own VPN, and you would then decide whether to pay to find out.
-   - *Alternative:* pay first and test Encore's own VPN directly. Fewer moving parts, but the money is
-     spent before we know it works on your phone.
+1. **VPN: settled for now.** We tried the free route first (a free account and the Clash Mi VPN app), and it
+   worked: 10 of 10 runs. Encore keeps using Clash Mi, and its own VPN comes later. Still open: when to pay
+   Apple's $99 membership, which Encore's own VPN needs.
 2. **Who can use it.** This plan assumes only you. Sharing through TestFlight would be a later project.
 
 ## Step 1. Get ready
+
+Done.
 
 You:
 - Tell me the iPhone model and iOS version. This version needs iOS 27.
@@ -45,81 +52,157 @@ Me, after you approve the download: fetch Rust 1.95.0, its iPhone target and the
 
 ## Step 2. Build it
 
-- Compile the library and the app, and fix what only Xcode can find.
-- Before the first tap, connect the control-file install, so a missing file is not mistaken for a
+- Done: compile the library and the app, and fix what only Xcode can find.
+- Done: before the first tap, connect the control-file install, so a missing file is not mistaken for a
   failed test. It downloads files from a community mirror, checks them, and sends device details to
   Apple for authorization. The app says so before it starts.
-- Set the position of Calculator's 5 key from a real screenshot. It is an estimate today.
+- Done: set the position of Calculator's 5 key from a real screenshot, in Scientific mode.
 
-**Done when:** Encore opens on the iPhone.
+**Done when:** Encore opens on the iPhone. Met.
 
 ## Step 3. Prove one tap
 
 Unplugged from the Mac: pair, tap Encore's own square, open Calculator, press 5. Repeat 10 times.
 
-**Done when:** at least 9 of 10 runs press 5, and none taps in the wrong app.
+**Done when:** at least 9 of 10 runs press 5, and none taps in the wrong app. Met: 10 of 10 through Clash Mi.
 
-**Stop here if it fails** after the known fixes (Wi-Fi, restart, pairing again). The fallback is the
-test-app version, which needs no VPN. The AI and learning work would not have started, so little is lost.
+This was the point to stop if it had failed: the fallback was a test-app version, which needs no VPN.
 
 ## Step 4. Switch to Encore's own VPN
 
-Skip this if you paid first. You join Apple's developer program, and I build with
-`Tools/prepare.sh` instead of `Tools/prepare.sh free`.
+Not started on the iPhone; Encore uses Clash Mi for now. Later you join Apple's developer program, and I
+build with `Tools/prepare.sh` instead of `Tools/prepare.sh free`.
 
-**Done when:** step 3 passes again with Clash Mi removed.
+Build the VPN as its own Swift package that any app can use, not only Encore:
+
+- Start as a package folder inside Encore: the packet rules, the VPN extension's code and the controller
+  that starts and stops it. Pairing, tapping and the AI stay in Encore.
+- Give it its own error messages, and let each app set the VPN's name, address and ports.
+- Keep the strict rules as the default, so only the connections Apple's controls need get through.
+  General loopback is something an app turns on.
+- Once it passes on the iPhone, move it to its own public repo with a small example app. Encore then
+  uses it like any other app.
+- Keep the Apache-2.0 licence and the credit to Mobile Dive, which the code is adapted from.
+- Say in its README that each app still needs its own small VPN extension and Apple's paid membership.
+- Choose a name that isn't tied to Encore, and check that it is free. Ask before publishing.
+
+**Done when:** step 3 passes again with Clash Mi removed and Encore using the package. Publishing the
+repo comes after that.
 
 ## Step 5. Make it dependable
 
-- After a phone restart: reconnect and reload the control files without the Mac.
-- On cellular alone: guide you through the short Airplane Mode step. The connection then stays open.
-- With another VPN on: say so clearly. iOS normally runs one at a time.
-- A Stop control that works from any app, and an automatic stop when the phone locks.
+- Done: keep one connection open for a whole session. Measured on 26 December: 21 of 21 taps on one connection
+  landed in about 50 ms, but after quick reconnections the first tap took up to 3 seconds. Always feel a
+  tap in Encore itself before the first one in another app, so a late tap can't land in the wrong place.
+- Recover when iOS stops saying which app is in front. Seen on 26 December after Encore was closed in the
+  middle of tasks several times: iOS's accessibility helper no longer answered any new connection, and waiting
+  didn't help. Restarting the iPhone fixed it. Likely cause, not proven: sessions that were never closed. Encore now stops with a clear message.
+- After a phone restart: reconnect and reload the control files without the Mac. Built, but never run on the
+  iPhone. Clash Mi stays off after a restart until you turn it on again.
+- On cellular alone: guide you through the short Airplane Mode step. The connection then stays open. The
+  message is written; not tried.
+- With another VPN on: say so clearly. iOS normally runs one at a time. The messages are written; not tried.
+- A Stop control that works from any app, and an automatic stop when the phone locks. Built: Stop in the
+  Dynamic Island (not pressed yet), saying "stop" (not checked from another app), and the stop on lock (not
+  checked).
 
-**Done when:** each case either recovers or says exactly what to do.
+**Done when:** each case either recovers or says exactly what to do. Not met: most cases are untried.
 
 ## Step 6. See and act
 
-- Watch the screen after you allow screen sharing, and send only the pictures the AI needs.
-- Connect swipe, type, paste and Home.
-- Before each action, check that the expected app is still in front.
-- Measure the on-screen item list. It can take up to 30 seconds and may scroll the page, so it may
-  suit only some checks. This decides how step 7 works.
+- Done: watch the screen as live video, and send only the pictures the AI needs. The video comes from Apple's
+  developer controls, not from screen sharing. It works behind other apps and replaced pausing for a
+  screenshot. Each step is carried out while the AI is still writing the next one. A picture is judged by the
+  time the video gives it, because a slow reader once got pictures 6 seconds old and tapped on the past.
+- Done: swipe, type, paste and Home are connected. Pasting hasn't been seen working.
+- Done: before each action, check that the expected app is still in front.
+- Settled: iOS's on-screen item list is too slow for this, so the phone reads the words in the picture.
 
-**Done when:** a fixed script, without AI, opens Notes and types a line correctly.
+**Done when:** a fixed script, without AI, opens Notes and types a line correctly. Not confirmed: no run of
+this Notes test is recorded.
+
+Found on 26 December: iOS opens its own panel over the top of the next app while Encore works, and keeps it
+open. Encore closes it with a flick. The first tap on the Home Screen's Search after that flick gets lost.
+
+The first real request missed keys, because the AI judges positions poorly. It now gets the words the phone
+reads with their positions, and a near miss is moved onto the named button. A second reading of each picture
+finds single digits the first one misses, and one answer can hold up to 12 taps. All of it worked on
+the iPhone. A lone x or o is ignored, because it is nearly always part of an icon.
 
 ## Step 7. Add the AI, with safety checks first
 
+All of the list below is built.
+
 - Rewrite the Mac agent's main loop in Swift. The Mac version is Python and stays unchanged.
-- Move the safety checks first: ask before sending, buying, deleting or changing permissions, and
-  never type into password fields. No answer always means no.
-- If button names are not available fast enough, ask you whenever Encore cannot tell what a button does.
+- Move the safety checks first, with the Mac's rules: the request is the permission. Only something serious
+  that wasn't asked for, paying, deleting for good and security changes ask. No answer always means no.
+- iOS doesn't give button names fast enough, so the phone reads the words in the screenshot. A step it is
+  unsure about gets a second AI check, not a question.
 - Keep the OpenRouter key in the iPhone's Keychain. You enter it yourself.
 - Tell you plainly that pictures of your screen go to the AI provider.
 
-**Done when:** five everyday tasks work, and every risky test action stops to ask.
+**Done when:** five everyday tasks work without a question, and every risky test action is held back. Not met:
+there is evidence for only two or three tasks, such as the sum and the search above. The safety rules have
+checks that need no phone (`Tests/run.sh`); risky actions haven't all been tried on the iPhone.
+
+### Then: get the key from the Mac
+
+Built on 26 December. A made-up key arrived on the iPhone in half a second, a used code was refused, and a key OpenRouter
+rejects was reported on both sides. Still to do: scan with the camera and move the real key. The Paste button stays as the
+simple route. The shared code is `app/Sources/MiniSkydiveKit/Core/KeyTransfer.swift`.
+
+- Mac: **Settings › Model › Send to iPhone** shows a QR code. iPhone: **Get key from Mac**, on the key screen
+  or in **Settings › AI**, scans it, checks the key with OpenRouter and saves it in the Keychain. The model and
+  the private providers setting come along.
+- The QR code never holds the key, only a one-time secret and how to reach the Mac. The key travels over the
+  same Wi-Fi, encrypted and authenticated with that secret. No server of ours, no iCloud.
+- The code works once and expires after about 2 minutes. The Mac says when the iPhone has the key.
+- With the Mac's firewall on, macOS asks once whether Encore may accept incoming connections.
+- Never log the key or the secret. Test with a made-up key; you move the real one.
+- Done: a camera explanation, and a corrected local network text.
+- API keys only. A ChatGPT sign-in is not copied: sharing one between devices can sign one of them out.
+
+**Done when:** a made-up key arrives, a used or expired code is refused, and the real key works after you send it.
+Partly met: the real key is still to do, and an expired code isn't recorded as tried.
 
 ## Step 8. Voice
 
-Talk to Encore and hear short replies. Live listening stays off by default, as on the Mac.
+Built. Talk to Encore and hear short replies. Listening is off until you tap **Talk**. From then on it stays
+on, in other apps too and the next time Encore opens, until you turn it off. There is no wake word. Talk back is
+off unless you turn it on, and uses the iPhone's own voice or any speech model at OpenRouter.
 
-**Done when:** you can start, correct and stop a task by voice from another app.
+Tested on the iPhone on 26 December:
+
+- An AI check decides whether something was meant for Encore: 14 of 14 right in a test, about 0.45 s each.
+- Names are heard by two speech readers. 6 of 7 were found with a synthetic voice, and you confirmed that
+  names work in real use.
+- Eight speech models were timed without playing sound, one try each. The fastest started after 0.3 s
+  (ElevenLabs v4 Turbo).
+
+Not checked: battery use of always-on listening, whether listening resumes after a phone call, and whether Encore
+reacts to its own voice through a real speaker.
+
+**Done when:** you can start, correct and stop a task by voice from another app. Not confirmed: stopping and
+correcting from another app haven't been checked.
 
 ## Step 9. Learning and speed
 
-- Move over the memory notes and the review that runs after a task, in parallel, never blocking the next one.
-- Replay known steps without waiting for the AI, checking the screen at each step.
-- Keep iPhone notes separate from Mac notes, because the steps differ.
+- Done: move over the memory notes and the review that runs after a task, in parallel, never blocking the next one.
+- Dropped: replaying recorded steps without the AI. Recorded clicks learned mistakes and nothing from your
+  corrections. Instead, when a note gives the steps, the AI is told to write them all in one answer.
+- Done: keep iPhone notes separate from Mac notes, because the steps differ.
 
 **Done when:** a repeated task is measurably faster the second time, and still correct after an app's
-layout changes.
+layout changes. Not met: neither is shown yet, and the notes may not always be reliable.
 
 ## Step 10. Finish the design
 
 Apply the Mac app's Swiss design to the real screens: ask, working, needs your OK, done, problem,
 memory, settings. Setup is done with buttons, never Terminal.
 
-**Done when:** a fresh install can be set up without reading instructions elsewhere.
+The screens are built in this design.
+
+**Done when:** a fresh install can be set up without reading instructions elsewhere. Not tested.
 
 ## Known limits
 
@@ -128,4 +211,7 @@ memory, settings. Setup is done with buttons, never Terminal.
 - Reinstall every 7 days on a free account, or about once a year on a paid one.
 - The AI's thinking time will be the main wait. A similar app measured 6 to 22 seconds per request.
   Learning helps with repeated tasks, not new ones.
-- One tester of a similar app on iOS 27.2.1 could not connect. Step 3 exists to find that out early.
+- After an iPhone restart, Clash Mi stays off until you turn it on again.
+- The first look after opening an app still takes 2 to 3 seconds.
+- After about ten test runs in an hour the iPhone got very slow. A restart fixed it; the cause isn't proven.
+- One tester of a similar app on iOS 27.2.1 could not connect. On your iPhone, with the same version, it works.

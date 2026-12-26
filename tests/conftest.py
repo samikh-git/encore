@@ -3,7 +3,7 @@ import pytest
 
 @pytest.fixture(autouse=True)
 def _no_real_mac(monkeypatch, tmp_path):
-    from encore import safety
+    from encore import privacy, safety
     from encore.elements import MacElementSource
 
     async def no(_question):
@@ -11,6 +11,9 @@ def _no_real_mac(monkeypatch, tmp_path):
 
     monkeypatch.setenv("ENCORE_SKILLS_DIR", str(tmp_path / "skills"))
     monkeypatch.setattr(safety, "mac_dialog", no)
+    monkeypatch.setattr(privacy, "apps", lambda: ())
+    monkeypatch.setattr(privacy, "sites", lambda: ())
+    monkeypatch.setattr(privacy, "_windows", lambda: [])
     monkeypatch.setattr(MacElementSource, "snapshot", lambda self: None)
     monkeypatch.setattr(MacElementSource, "front", lambda self: None)
     monkeypatch.setattr(MacElementSource, "hit", lambda self, x, y: None)

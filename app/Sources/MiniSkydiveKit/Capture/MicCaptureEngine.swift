@@ -1,4 +1,4 @@
-// Modified by the Encore project (2026-12-25): wording.
+// Modified by the Encore project (2026-12-26): wording, and a microphone that macOS stopped starts again.
 import AVFoundation
 import CoreAudio
 import Foundation
@@ -10,7 +10,10 @@ public final class MicCaptureEngine {
     public var onPCMChunk: ((Data, Float) -> Void)?
     public var onError: ((String) -> Void)?
 
-    public private(set) var isRunning: Bool = false
+    /// Asks the engine itself: macOS can stop it at any time.
+    public var isRunning: Bool { started && engine.isRunning }
+    /// What Encore asked for. The engine may have been stopped since.
+    var started: Bool = false
     public var isMuted: Bool = false
     public var echoCancellation: Bool = true
     public private(set) var voiceProcessingActive: Bool = false
@@ -25,7 +28,7 @@ public final class MicCaptureEngine {
     private var consecutiveZeroBuffers: Int = 0
     private var aecDisabledByFallback: Bool = false
     private var configChangeObserver: NSObjectProtocol?
-    private var lastEngineStartAt: TimeInterval = 0
+    var lastEngineStartAt: TimeInterval = 0
     private var recentRouteChangeTimestamps: [TimeInterval] = []
     private var restartGeneration: UInt64 = 0
     private var isRestartScheduled: Bool = false
@@ -109,7 +112,7 @@ public final class MicCaptureEngine {
         }
 
         guard defaultInputDeviceAvailable() else {
-            isRunning = false
+            started = false
             lock.unlock()
             NSLog("MiniSkydive: No default audio input device available; skipping microphone capture")
             onError?("No default microphone input device found — voice input disabled (check System Settings → Sound → Input)")
@@ -153,7 +156,7 @@ public final class MicCaptureEngine {
             aecDisabledByFallback = true
             _ = startEngineLocked(useAEC: false)
         }
-        let ok = isRunning
+        let ok = started  // stopped again already? Then it is about to be restarted
         lock.unlock()
         if !ok {
             onError?("Microphone engine failed to start — check System Settings → Sound → Input")
@@ -170,7 +173,7 @@ public final class MicCaptureEngine {
             if engine.isRunning {
                 engine.stop()
             }
-            isRunning = false
+            started = false
             return false
         }
 
@@ -205,7 +208,7 @@ public final class MicCaptureEngine {
         guard rawInputFmt.sampleRate > 0 && rawInputFmt.channelCount > 0 else {
             NSLog("MiniSkydive: Input node has invalid hardware format (%.0f Hz, %d ch); skipping engine start",
                   rawInputFmt.sampleRate, rawInputFmt.channelCount)
-            isRunning = false
+            started = false
             return false
         }
 
@@ -235,7 +238,7 @@ public final class MicCaptureEngine {
         guard hwFormat.sampleRate > 0 && hwFormat.channelCount > 0 else {
             NSLog("MiniSkydive: Input node output format invalid after setup (%.0f Hz, %d ch); skipping tap",
                   hwFormat.sampleRate, hwFormat.channelCount)
-            isRunning = false
+            started = false
             return false
         }
         configureConverter(for: hwFormat)
@@ -249,7 +252,7 @@ public final class MicCaptureEngine {
         do {
             engine.prepare()
             try engine.start()
-            isRunning = true
+            started = true
             lastEngineStartAt = ProcessInfo.processInfo.systemUptime
             configChangeObserver = NotificationCenter.default.addObserver(
                 forName: .AVAudioEngineConfigurationChange,
@@ -262,27 +265,29 @@ public final class MicCaptureEngine {
         } catch {
             inputNode.removeTap(onBus: 0)
             engine.stop()
-            isRunning = false
+            started = false
             return false
         }
     }
 
-    private func handleAudioRouteChange() {
+    func handleAudioRouteChange() {
         lock.lock()
-        guard isRunning else {
+        guard started else {
             lock.unlock()
             return
         }
         let now = ProcessInfo.processInfo.systemUptime
-        // Ignore immediate self-triggered configuration-change notifications fired right as the engine starts
-        if (now - lastEngineStartAt) < 0.75 {
+        // Starting echo cancellation can itself change the configuration. That is harmless while the engine
+        // still runs, but macOS usually stops it first, and then nobody else starts it again.
+        let early = (now - lastEngineStartAt) < 0.75
+        if early && engine.isRunning {
             lock.unlock()
             return
         }
         recentRouteChangeTimestamps = recentRouteChangeTimestamps.filter { (now - $0) <= 8.0 }
         recentRouteChangeTimestamps.append(now)
 
-        if voiceProcessingActive && !aecDisabledByFallback && recentRouteChangeTimestamps.count >= 2 {
+        if voiceProcessingActive && !aecDisabledByFallback && recentRouteChangeTimestamps.count >= (early ? 3 : 2) {
             NSLog("MiniSkydive: Repeated audio configuration changes with VoiceProcessingIO; falling back to raw microphone")
             aecDisabledByFallback = true
             recentRouteChangeTimestamps.removeAll()
@@ -300,7 +305,7 @@ public final class MicCaptureEngine {
         if engine.isRunning {
             engine.stop()
         }
-        isRunning = false
+        started = false
         lock.unlock()
 
         NSLog("MiniSkydive: Audio hardware configuration changed; restarting microphone stream in %.2fs", delay)
@@ -320,13 +325,13 @@ public final class MicCaptureEngine {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.lock.lock()
-            guard self.isRunning, self.voiceProcessingActive, !self.aecDisabledByFallback else {
+            guard self.started, self.voiceProcessingActive, !self.aecDisabledByFallback else {
                 self.lock.unlock()
                 return
             }
             NSLog("MiniSkydive: VoiceProcessingIO delivered silent zeros; switching automatically to raw microphone")
             self.aecDisabledByFallback = true
-            self.isRunning = false
+            self.started = false
             _ = self.startEngineLocked(useAEC: false)
             self.lock.unlock()
         }
@@ -341,10 +346,10 @@ public final class MicCaptureEngine {
             NotificationCenter.default.removeObserver(obs)
             configChangeObserver = nil
         }
-        guard isRunning else { return }
+        guard started else { return }
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
-        isRunning = false
+        started = false
     }
 
     private func configureConverter(for input: AVAudioFormat) {

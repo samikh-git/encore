@@ -517,7 +517,7 @@ class _SkydiveWireExecutor:
 
         if not ok and err in ("no_frame_mapping", "accessibility_not_granted") and self._session.mode != "dry-run":
             # App ScreenCaptureKit / Accessibility TCC not granted on ad-hoc bundle -> fall back seamlessly to local executor.
-            print(f"[EXEC] App returned {err} for `{cmd.raw}`; falling back to local executor", flush=True)
+            print(f"[EXEC] App returned {err} for `{cmd.verb}`; falling back to local executor", flush=True)
             t_fb0 = time.perf_counter()
             local_res = await self._local_executor().execute(cmd, frame)
             local_fb_ms = round((time.perf_counter() - t_fb0) * 1000.0, 1)
@@ -600,7 +600,6 @@ class SkydiveAppSession:
         self._last_early_partial_len: int = 0
         self._last_watch_at: float = 0.0
         self._consecutive_watch_noops: int = 0
-        self._last_bg_archive_at: float = 0.0
         self._last_live_frame_push_at: float = 0.0
         self._watch_paused_by_escape: bool = False
         self._cmd_serial: int = 0
@@ -738,6 +737,11 @@ class SkydiveAppSession:
             adb_serial=cfg_a.adb_serial,
             adb_path=cfg_a.adb_path,
         )
+
+    def forget_pictures(self) -> None:
+        self.latest_app_frame = None
+        self._app_frames_by_seq.clear()
+        self.runtime.forget_pictures()
 
     def _provide_latest_frame(self, seq: int) -> ScreenFrame:
         max_edge = max(640, self.runtime.cfg.agent.watch_max_edge)
@@ -953,7 +957,8 @@ class SkydiveAppSession:
                 await self.set_label("Working", detail="Action")
             elif ev.type == "action.emit":
                 verb = str(ev.data.get("verb") or "").lower()
-                print(f"[FAST step={ev.data.get('step')}] {ev.data.get('raw')}", flush=True)
+                shown = self.runtime.history.veil.command(verb, ev.data.get("args") or {}, str(ev.data.get("raw") or ""))
+                print(f"[FAST step={ev.data.get('step')}] {shown}", flush=True)
                 if self.runtime._state == "watching":
                     if verb == "noop":
                         self._consecutive_watch_noops += 1
@@ -1010,10 +1015,11 @@ class SkydiveAppSession:
             elif ev.type == "reflection.json":
                 dec = ev.data.get("decision") or {}
                 plan = str(dec.get("next_action_plan") or "").strip()
+                shown = self.runtime.history.veil.text(plan)[:100]
                 print(
                     f"[REFLECT step={ev.data.get('step')}] {ev.data.get('elapsed_ms')}ms "
                     f"done={dec.get('task_completed')} cont={dec.get('should_continue')} "
-                    f"plan={plan[:100]!r}",
+                    f"plan={shown!r}",
                     flush=True,
                 )
                 if plan:
@@ -1137,7 +1143,7 @@ class SkydiveAppSession:
         elif etype == "pick.choose" and self.picker is not None:
             place, screen = d.get("place"), d.get("screen")
             if type(place) is int and type(screen) is int:
-                self.picker.pick(place, screen)
+                self.picker.pick(place, screen, by="eyes" if d.get("by") == "eyes" else "hand")
         elif etype == "pick.close" and self.picker is not None:
             await self.picker.close("user")
         elif etype == "pick.report":
@@ -1247,7 +1253,7 @@ class SkydiveAppSession:
                 if not partial or _is_voice_filler(partial) or partial == self._last_partial_text:
                     return
                 self._last_partial_text = partial
-                print(f"[ASR PARTIAL] {asr_ev.elapsed_ms:.0f}ms -> {partial!r}", flush=True)
+                print(f"[ASR PARTIAL] {asr_ev.elapsed_ms:.0f}ms, {len(partial)} characters", flush=True)
                 await self.emit("live.transcript", role="user", text=partial, final=False)
 
                 cleaned_len = len(partial.strip("。，！？,.!?…~～、 "))
@@ -1278,7 +1284,7 @@ class SkydiveAppSession:
                                 if res.get("status") in ("early_acted", "early_started"):
                                     self._early_acted_count += 1
                                     print(
-                                        f"[EARLY ACTION] Speculative step #{self._early_acted_count} ({res.get('status')}) on partial: {p_text!r}",
+                                        f"[EARLY ACTION] Speculative step #{self._early_acted_count} ({res.get('status')}) on partial speech",
                                         flush=True,
                                     )
                             except Exception as exc_e:
@@ -1311,7 +1317,8 @@ class SkydiveAppSession:
                 if cancel_gen != self._speech_cancel_gen:
                     return
                 transcript = asr_ev.text.strip()
-                print(f"[ASR] {asr_ev.elapsed_ms:.0f}ms -> {transcript!r}", flush=True)
+                # No words here: a request is in the activity log, and the rest wasn't meant for Encore.
+                print(f"[ASR] {asr_ev.elapsed_ms:.0f}ms, {len(transcript)} characters", flush=True)
                 if transcript and not _is_voice_filler(transcript):
                     self._pending_asr_elapsed_ms = float(asr_ev.elapsed_ms)
                     await self.emit("live.transcript", role="user", text=transcript, final=True)
@@ -1319,7 +1326,7 @@ class SkydiveAppSession:
                         await self._start_task(transcript, source="voice")
                 else:
                     if transcript:
-                        print(f"[ASR] Ignored filler noise: {transcript!r}", flush=True)
+                        print("[ASR] Ignored filler noise", flush=True)
                     self.runtime.set_soft_pause(False)
                     await self.set_label("Listening" if self.live_on else "Idle")
             except Exception as exc:
@@ -1664,29 +1671,8 @@ class SkydiveAppSession:
             return
         # Adaptive idle backoff: stay at full 0.6s/3% responsiveness whenever user recently spoke/typed
         # or live narration is active (`_consecutive_watch_noops < 3`). After repeated idle `noop`s during
-        # normal browsing, throttle and then switch to silent zero-LLM HistoryStore archiving so context
-        # never bloats to 70K+ tokens while Computer Memory (`recall_history`) retains 100% app history.
+        # normal browsing, throttle and then stop until the next request. Nothing is sent then, so nothing is saved either.
         if self._consecutive_watch_noops >= 6:
-            if ratio >= 0.18 and (now - self._last_bg_archive_at) >= 5.0:
-                self._last_bg_archive_at = now
-                compact = SkyDiveRuntime._downscale_frame(watch_frame, ag.watch_max_edge)
-                self.runtime._frame_seq += 1
-                archived = ScreenFrame(
-                    jpeg_bytes=compact.jpeg_bytes,
-                    width=compact.width,
-                    height=compact.height,
-                    seq=self.runtime._frame_seq,
-                    ts=compact.ts,
-                    mime_type=compact.mime_type,
-                )
-                try:
-                    await asyncio.to_thread(self.runtime.history.save_frame, archived, label="background_observe")
-                except OSError as exc:
-                    # Idle archival is best effort: a full or unavailable history volume
-                    # must not take down voice input and the control connection.
-                    print(f"[WATCH] Could not archive background frame: {type(exc).__name__}", flush=True)
-                    return
-                self.runtime._latest_frame = archived
             return
 
         eff_min_ratio = max(ag.watch_min_change_ratio, 0.15) if self._consecutive_watch_noops >= 3 else ag.watch_min_change_ratio

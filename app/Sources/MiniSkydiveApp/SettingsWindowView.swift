@@ -1,19 +1,30 @@
 import AppKit
 import MiniSkydiveKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct SettingsWindowView: View {
-    enum Part: Hashable { case model, voice, control, access, keys }
+    enum Part: Hashable { case model, voice, control, privacy, access, keys }
 
     @ObservedObject var vm: MiniSkydiveViewModel
+    @ObservedObject var eyes: EyeControl
     @State var part: Part = .model
+    @State private var newSite = ""
+    @State private var siteProblem: String?
+
+    init(vm: MiniSkydiveViewModel, part: Part = .model) {
+        self.vm = vm
+        eyes = vm.eyes
+        _part = State(initialValue: part)
+    }
 
     var body: some View {
-        Page(sections: [(.model, "Model"), (.voice, "Voice"), (.control, "Control"), (.access, "Permissions"), (.keys, "Shortcuts")], current: $part) {
+        Page(sections: [(.model, "Model"), (.voice, "Voice"), (.control, "Control"), (.privacy, "Privacy"), (.access, "Permissions"), (.keys, "Shortcuts")], current: $part) {
             switch part {
             case .model: model
             case .voice: voice
             case .control: control
+            case .privacy: privacy
             case .access: access
             case .keys: keys
             }
@@ -52,8 +63,18 @@ struct SettingsWindowView: View {
         } else {
             PageRow(name: "Address") { LineField(prompt: ModelForm.usualAddress(vm.llmDialect), text: $vm.llmBaseURL) }
             PageRow(name: "Model") { LineField(prompt: "Must be able to read images", text: $vm.llmModel) }
-            PageRow(name: "API key", note: "Kept on this Mac, in a file only your account can read.") {
+            PageRow(name: "API key", note: KeychainStore.usesKeychain ? "Kept in the Keychain of this Mac." : "Kept on this Mac, in a file only your account can read.") {
                 keyField(saved: vm.hasSavedLLMToken && vm.modelForm.keyFits(vm.llmBaseURL), text: $vm.llmTokenInput) { vm.applyConfig(clearLLMToken: true) }
+            }
+            if vm.hasSavedLLMToken, ModelForm.isOpenRouter(vm.modelForm.saved) { SendKeyRow(vm: vm) }
+        }
+        if ModelForm.isOpenRouter(ModelChoice(connection: vm.llmDialect, address: vm.llmBaseURL, model: "")) {
+            PageRow(name: "Private providers", note: "OpenRouter passes requests on to other companies. Some may keep your requests and pictures or train on them. Turn this on to use only those that don’t. Then fewer models may work.") {
+                HStack(spacing: 16) {
+                    Toggle("Private providers", isOn: Binding(get: { vm.privateProviders }, set: { vm.setPrivateProviders($0) }))
+                        .toggleStyle(BlockSwitch()).labelsHidden().disabled(vm.connection != .connected)
+                    if let problem = vm.privacyProblem { Text(problem).font(.body13).foregroundStyle(Ink.text).fixedSize(horizontal: false, vertical: true) }
+                }
             }
         }
         saveRow
@@ -124,11 +145,23 @@ struct SettingsWindowView: View {
             PageRow(name: "Captions", note: "Short replies appear as captions at the bottom of the screen.") {
                 Toggle("Captions", isOn: $vm.routeRepliesToCaptions)
             }
-            PageRow(name: "Pick mode", note: "Choose what to ask with the keys 1 to 4. ⌥P opens it. To suggest things, Encore sends your model the name of the app in front, its button names, your notes and past requests that fit the moment.") {
+            PageRow(name: "Pick mode", note: "Choose what to ask with the keys 1 to 3. ⌥P opens it. To suggest things, Encore sends your model the name of the app in front, its button names, your notes and past requests that fit the moment.") {
                 HStack(spacing: 16) {
                     Toggle("Pick mode", isOn: $vm.pickMode)
                     if vm.pickMode {
                         Button("Open") { vm.openPick() }.buttonStyle(WordButton()).disabled(vm.connection != .connected)
+                    }
+                }
+            }
+            if vm.pickMode {
+                PageRow(name: "Eye movements", note: "The two choices lie along the top and bottom of the screen, and “Neither” at the right edge. The one you look at fills up, and looking away cancels. There is no setup: at first you pick with the keys 1 to 3, and Encore learns from every pick where you look. The camera is on only while the Pick panel is open. Its picture stays on this Mac and is never saved.") {
+                    HStack(spacing: 16) {
+                        Toggle("Eye movements", isOn: Binding(get: { eyes.isOn }, set: { eyes.setOn($0) }))
+                        if eyes.isOn { Button("Forget my eyes") { eyes.forget() }.buttonStyle(WordButton()).help("Starts learning afresh, for example for someone else.") }
+                        if eyes.canTestDots { Button("Dot test") { eyes.startDots() }.buttonStyle(WordButton()).help("Shows how well Encore can tell where on the screen you look. Encore learns from it too, but you never need it.") }
+                        if let problem = eyes.problem {
+                            Text(problem).font(.body13).foregroundStyle(Ink.text).fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                 }
             }
@@ -165,6 +198,59 @@ struct SettingsWindowView: View {
         }
     }
 
+    // MARK: Privacy
+
+    @ViewBuilder private var privacy: some View {
+        PageRow(name: "Private apps", note: "Left out of the pictures Encore takes. It doesn’t read, click or type in them either. Making something private also deletes recent screenshots.") {
+            Button("Add an app") { chooseApp() }.buttonStyle(BlockButton())
+        }
+        // Only those on this Mac. The others are on the list in case you install them.
+        ForEach(vm.privateLists[.apps]!.all.filter { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) != nil }
+            .sorted { Self.appName($0).localizedStandardCompare(Self.appName($1)) == .orderedAscending }, id: \.self) { id in
+            privateRow(.apps, id, Self.appName(id))
+        }
+        PageRow(name: "Private websites", note: siteProblem ?? "While a browser shows one of these, the whole browser is left out, with all its windows. So is a browser that doesn’t say which site it shows. Covers the site and everything under it, not pages inside other apps. The name of a tab in the background can still be seen.") {
+            HStack(spacing: 16) {
+                LineField(prompt: "example.com", text: $newSite).onSubmit(addSite)
+                Button("Add", action: addSite).buttonStyle(BlockButton()).disabled(newSite.isEmpty)
+            }
+        }
+        ForEach(vm.privateLists[.sites]!.all.sorted(), id: \.self) { privateRow(.sites, $0, $0) }
+        if let problem = vm.privacyProblem {
+            PageRow(name: "") { Text(problem).font(.body13).foregroundStyle(Ink.text).fixedSize(horizontal: false, vertical: true) }
+        }
+    }
+
+    private func privateRow(_ kind: PrivateKind, _ id: String, _ name: String) -> some View {
+        PageRow(name: name) {
+            HStack(spacing: 16) {
+                Toggle(name, isOn: Binding(get: { vm.privateLists[kind]!.on.contains(id) }, set: { vm.setPrivate(kind, id, $0) }))
+                    .toggleStyle(BlockSwitch()).labelsHidden()
+                Button("Remove") { vm.removePrivate(kind, id) }.buttonStyle(WordButton()).accessibilityLabel("Remove \(name)")
+            }
+        }
+    }
+
+    private func addSite() {
+        guard !newSite.isEmpty else { return }
+        if vm.addPrivateSite(newSite) { newSite = ""; siteProblem = nil } else { siteProblem = "Not added. Enter the address of a website, such as example.com." }
+    }
+
+    private static func appName(_ bundleId: String) -> String {
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleId) else { return bundleId }
+        return FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
+    }
+
+    private func chooseApp() {
+        let panel = NSOpenPanel()
+        panel.directoryURL = URL(fileURLWithPath: "/Applications")
+        panel.allowedContentTypes = [.application]
+        panel.allowsMultipleSelection = true
+        panel.prompt = "Add"
+        guard panel.runModal() == .OK else { return }
+        for id in panel.urls.compactMap({ Bundle(url: $0)?.bundleIdentifier }) { vm.setPrivate(.apps, id, true) }
+    }
+
     // MARK: Permissions
 
     @ViewBuilder private var access: some View {
@@ -197,7 +283,7 @@ struct SettingsWindowView: View {
         shortcut("Esc Esc", "Stop everything and turn Live off")
         shortcut("⌃ Space", "Turn Live on or off")
         shortcut("⌥ D", "Draw on the screen")
-        if vm.pickMode { shortcut("⌥ P", "Choose what to ask with the keys 1 to 4") }
+        if vm.pickMode { shortcut("⌥ P", "Choose what to ask with the keys 1 to 3") }
     }
 
     private func shortcut(_ key: String, _ what: String) -> some View {

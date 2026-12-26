@@ -62,6 +62,7 @@ class LLMConfig:
     base_url: str = "http://127.0.0.1:8000/v1"
     model: str = "your-vision-model"
     api_key_env: str = "SKYDIVE_API_TOKEN"
+    private_providers: bool = False  # OpenRouter only: use no company that keeps or trains on what it gets
     api_key_value: str = ""
     api_key_cleared: bool = False
     fallback_base_url: str = ""
@@ -291,6 +292,8 @@ def load_config(path: str | Path | None = None) -> AppConfig:
         cfg.llm.base_url = v.rstrip("/")
     if v := (os.environ.get("SKYDIVE_MODEL") or os.environ.get("SKYDIVE_DS_LLM_MODEL")):
         cfg.llm.model = v
+    if v := os.environ.get("ENCORE_PRIVATE_PROVIDERS"):
+        cfg.llm.private_providers = v.lower() in {"1", "true", "yes", "on"}
     if v := (
         os.environ.get("SKYDIVE_LLM_API_KEY")
         or os.environ.get("SKYDIVE_API_TOKEN")

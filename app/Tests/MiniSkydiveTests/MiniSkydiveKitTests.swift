@@ -1,4 +1,5 @@
 // Modified by the Encore project (2026-12-25): tests for tasks, memory and the agent's secret.
+import AppKit
 import ApplicationServices
 import CoreGraphics
 import Foundation
@@ -80,6 +81,42 @@ struct MiniSkydiveKitTests {
         let cmd = IncomingCommand(cmdId: "1", line: "type \"x\"", frameSeq: 0, mode: "drive", displayId: nil, onlyPid: -1)
         let out = await QuartzActionExecutor().execute(command: cmd, frameSize: .zero, displayId: 0)
         #expect(!out.ok && out.error?.hasPrefix("stopped after 0 of 1") == true)
+    }
+
+    @MainActor
+    @Test("Scrolling down moves a real list down, and right moves it right")
+    func scrollDirection() throws {
+        final class Page: NSView { override var isFlipped: Bool { true } }
+        // AppKit only scrolls a view that has a window, and does it a frame later. The window is never shown.
+        // Waiting without `await` keeps other tests off the main thread meanwhile.
+        func scroll(dx: Int32, dy: Int32) throws -> CGPoint {
+            let view = NSScrollView(frame: NSRect(x: 0, y: 0, width: 200, height: 200))
+            view.hasVerticalScroller = true
+            view.hasHorizontalScroller = true
+            view.documentView = Page(frame: NSRect(x: 0, y: 0, width: 2000, height: 2000))
+            let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: true)
+            window.isReleasedWhenClosed = false
+            window.contentView = view
+            let start = CGPoint(x: 500, y: 500)
+            view.contentView.scroll(to: start)
+            let event = try #require(QuartzActionExecutor.scrollEvent(dx: dx, dy: dy))
+            let wheel = try #require(NSEvent(cgEvent: event))
+            // A hidden window now and then drops a scroll, so it is sent again until the list moves.
+            for _ in 0..<20 where view.contentView.bounds.origin == start {
+                view.scrollWheel(with: wheel)
+                let next = Date(timeIntervalSinceNow: 0.5)
+                while view.contentView.bounds.origin == start, Date() < next {
+                    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02))
+                }
+            }
+            return view.contentView.bounds.origin
+        }
+        let down = try scroll(dx: 0, dy: 120), up = try scroll(dx: 0, dy: -120)
+        let right = try scroll(dx: 120, dy: 0), left = try scroll(dx: -120, dy: 0)
+        #expect(down.y > 500, "down went to \(down)")
+        #expect(up.y < 500, "up went to \(up)")
+        #expect(right.x > 500, "right went to \(right)")
+        #expect(left.x < 500, "left went to \(left)")
     }
 
     @Test("QuartzActionExecutor parses all supported wire commands and maps Retina coordinates")
@@ -234,6 +271,29 @@ struct MiniSkydiveKitTests {
         #expect(engine.isRunning == false)
     }
 
+    // Neither test opens the microphone: without an input device `start()` gives up first.
+    @Test("A microphone that macOS stops right after it started is started again")
+    func micRestartsAfterEarlyStop() {
+        let mic = MicCaptureEngine(defaultInputDeviceAvailable: { false })
+        mic.started = true  // asked for, but the engine is not running
+        mic.lastEngineStartAt = ProcessInfo.processInfo.systemUptime
+        mic.handleAudioRouteChange()
+        #expect(mic.isRestarting)
+        mic.stop()
+        #expect(!mic.isRestarting)
+    }
+
+    @Test("A stopped microphone doesn't count as running, so the regular check starts it")
+    func stoppedMicIsNotRunning() {
+        let mic = MicCaptureEngine(defaultInputDeviceAvailable: { false })
+        var tried = false
+        mic.onError = { _ in tried = true }
+        mic.started = true
+        #expect(!mic.isRunning)
+        mic.start()
+        #expect(tried)
+    }
+
     @Test("A finished task keeps its steps, time and where it came from")
     func taskRecordParsing() throws {
         let json = #"{"task_id":"t1","title":"show my downloads","state":"done","steps":[{"text":"Open Finder","memory":true},{"memory":true},{"text":"Click Downloads"}],"seconds":0.6,"memory":true,"first_seconds":8}"#
@@ -319,14 +379,14 @@ struct MiniSkydiveKitTests {
 
     @Test("Pick mode reads a screen, and only Do it runs something")
     func pickScreens() {
-        let raw: [String: Any] = ["screen": 7, "view": "suggest", "title": "Mail", "none": "None of these", "typed": "",
+        let raw: [String: Any] = ["screen": 7, "view": "suggest", "title": "Mail", "none": "Neither", "typed": "",
                                   "options": [["label": "Reply", "detail": "", "group": false], ["label": "Find", "detail": "a, b", "group": true]]]
         let screen = PickScreen(id: 7, view: "suggest", title: "Mail",
-                                options: [PickOption(label: "Reply"), PickOption(label: "Find", detail: "a, b", isGroup: true)], none: "None of these")
+                                options: [PickOption(label: "Reply"), PickOption(label: "Find", detail: "a, b", isGroup: true)], none: "Neither")
         #expect(PickEvent(type: "pick.screen", data: raw) == .screen(screen))
         #expect(PickEvent(type: "pick.screen", data: [:]) == nil)
         #expect(PickEvent(type: "pick.closed", data: ["reason": "done"]) == .closed("done"))
-        #expect([1, 2, 3, 4].map(screen.has) == [true, true, false, true])
+        #expect([1, 2, 3, 4].map(screen.has) == [true, true, true, false])
         #expect(!screen.has(0) && !screen.has(5) && !screen.runs(1))
 
         let confirm = PickScreen(id: 8, view: "confirm", title: "Reply", options: [PickOption(label: "Do it"), PickOption(label: "Back")])
@@ -336,8 +396,8 @@ struct MiniSkydiveKitTests {
 
     @Test("Pick keys are the number row and the keypad, by position")
     func pickKeys() {
-        #expect([18, 19, 20, 21].map { PickKeys.place(forKeyCode: $0) } == [1, 2, 3, 4])
-        #expect([83, 84, 85, 86].map { PickKeys.place(forKeyCode: $0) } == [1, 2, 3, 4])
+        #expect([18, 19, 20, 21].map { PickKeys.place(forKeyCode: $0) } == [1, 2, 3, nil])
+        #expect([83, 84, 85, 86].map { PickKeys.place(forKeyCode: $0) } == [1, 2, 3, nil])
         #expect(PickKeys.place(forKeyCode: 53) == nil && PickKeys.place(forKeyCode: 23) == nil)
     }
 }

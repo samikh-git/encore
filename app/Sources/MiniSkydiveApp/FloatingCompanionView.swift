@@ -172,6 +172,14 @@ struct FloatingCompanionView: View {
             }
         }
 
+        if connected && vm.shouldTellAboutProviders && !working {
+            notice("Your data", "OpenRouter may send your requests and pictures of your screen to companies that keep them or train on them. "
+                   + "Encore can use only those that don’t. Then fewer models may work. You can change this in Settings, Model.") {
+                Button("Use only those") { vm.setPrivateProviders(true) }.buttonStyle(BlockButton())
+                Button("Keep as it is") { vm.dismissProviderNotice() }.buttonStyle(WordButton())
+            }
+        }
+
         if let task = vm.endedTask, !working {
             ended(task)
         } else if let bubble = vm.bubble, !bubble.usesScreenCaption {

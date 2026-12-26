@@ -30,6 +30,8 @@ from ..actions.executor import (
     normalize_device_target,
 )
 from ..actions.parser import LineActionParser, match_instant_clear, match_instant_partial_prep, parse_action_line
+from encore.cleanup import prune
+
 from ..audio.asr import FastASR, make_asr
 from ..audio.vad import StreamingVAD, make_vad
 from ..config import AppConfig
@@ -384,6 +386,13 @@ class SkyDiveRuntime:
         self._latest_frame = saved
         self._notify_frame_sync(saved, label)
         return saved
+
+    def forget_pictures(self) -> None:
+        """Every picture taken so far, in memory and on disk. The text stays."""
+        self._latest_frame = None
+        self._live_stream_frames.clear()
+        self.memory.prune_old_images(keep_recent_frames=0)
+        prune(self.history.runs_root, keep_minutes=0, max_mb=0)
 
     def _notify_frame_sync(self, frame: ScreenFrame, label: str) -> None:
         try:

@@ -20,6 +20,8 @@ idevice = { version = "=0.1.68", features = ["cryptexd", "mobile_image_mounter",
 # What idevice itself uses, for the accessibility service's archives.
 ns-keyed-archive = "=0.1.5"
 plist = "1"
+# Encore: idevice's own already, for the stream offer.
+flate2 = "1"
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "net", "time"] }
 # tokio's own already: what a listening socket takes.
 socket2 = "0.6"
@@ -29,7 +31,7 @@ async_zip = { version = "=0.0.18", features = ["deflate"] }
 futures-lite = { version = "2", default-features = false, features = ["std"] }
 
 [profile.release]
-opt-level = "s"
+opt-level = 3   # Encore: the video is read on the phone, where speed counts more than size.
 
 # idevice with the host's serial number and address settable (a pairing lists on the device by
 # them), with the device verified at every connection by the key it gave when it paired, and with

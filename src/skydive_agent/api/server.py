@@ -235,6 +235,7 @@ def create_app(
                     "base_url": rt.cfg.llm.base_url,
                     "model": rt.cfg.llm.model,
                     "has_api_key": bool(rt.cfg.llm.api_key()),
+                    "private_providers": bool(rt.cfg.llm.private_providers),
                     "realtime_provider": resolve_realtime_provider(rt.cfg.llm),
                 },
                 "asr": {
@@ -305,6 +306,8 @@ def create_app(
         if new_asr and not _same_place(new_asr, rt.cfg.asr.endpoint) and not isinstance(asr_in.get("api_key"), str):
             asr_in["api_key"] = ""
         for r in all_rts:
+            if isinstance(llm_in.get("private_providers"), bool):
+                r.cfg.llm.private_providers = llm_in["private_providers"]
             if isinstance(vcur_in, bool):
                 r.cfg.agent.virtual_cursor = vcur_in
             if cap_in.get("max_edge") is not None:
@@ -346,6 +349,14 @@ def create_app(
         if rt.cfg.asr.mode.strip().lower() == "local" and hasattr(rt.asr, "prewarm"):
             asyncio.create_task(_safe_prewarm(rt.asr))
         return await get_config(req)
+
+    async def forget_pictures(_req: Request) -> JSONResponse:
+        """An app became private, and pictures from before may still show it."""
+        for r in [rt, *sessions._sessions.values()]:
+            r.forget_pictures()
+        for sess in list(sessions._app_sessions.values()):
+            sess.forget_pictures()
+        return JSONResponse({"ok": True})
 
     async def chatgpt_account(req: Request) -> JSONResponse:
         """GET: how the sign-in stands. POST: opens OpenAI's page. DELETE: signs out."""
@@ -665,6 +676,7 @@ def create_app(
             Route("/v1/device/screenshot.jpg", device_screenshot, methods=["GET"]),
             Route("/v1/config", get_config, methods=["GET"]),
             Route("/v1/config", update_config, methods=["POST"]),
+            Route("/v1/pictures", forget_pictures, methods=["DELETE"]),
             Route("/v1/chatgpt", chatgpt_account, methods=["GET", "POST", "DELETE"]),
             Route("/v1/sessions", list_sessions, methods=["GET"]),
             Route("/v1/sessions/{session_id}", delete_session, methods=["DELETE"]),

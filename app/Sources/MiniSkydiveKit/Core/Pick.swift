@@ -1,7 +1,7 @@
 // Part of the Encore project (2026-12-25): what Pick mode shows, and which keys pick.
 import Foundation
 
-/// One of the three places that change.
+/// One of the two places that change.
 public struct PickOption: Equatable, Sendable {
     public var label: String
     public var detail: String
@@ -21,7 +21,7 @@ public struct PickScreen: Equatable, Sendable {
     public var view: String
     public var title: String
     public var options: [PickOption]
-    /// What the fourth place says. Empty when it does nothing.
+    /// What the last place says, "Neither" or a way back. Empty when it does nothing.
     public var none: String
     public var typed: String
 
@@ -34,10 +34,16 @@ public struct PickScreen: Equatable, Sendable {
         self.typed = typed
     }
 
+    /// The place that is always the way out.
+    public static let neither = 3
+
+    /// "Back" on the last screen: the pick before it was a mistake.
+    public func takesBack(_ place: Int) -> Bool { view == "confirm" && place == 2 }
+
     /// Picking this place runs the request. Nothing else does.
     public func runs(_ place: Int) -> Bool { view == "confirm" && place == 1 }
 
-    public func has(_ place: Int) -> Bool { place == 4 ? !none.isEmpty : place >= 1 && place <= options.count }
+    public func has(_ place: Int) -> Bool { place == Self.neither ? !none.isEmpty : place >= 1 && place <= options.count }
 }
 
 public enum PickEvent: Equatable, Sendable {
@@ -53,7 +59,7 @@ public enum PickEvent: Equatable, Sendable {
         case "pick.report": self = .report(d["text"] as? String ?? "")
         case "pick.screen":
             guard let id = (d["screen"] as? NSNumber)?.intValue, let view = d["view"] as? String else { return nil }
-            let options = (d["options"] as? [[String: Any]] ?? []).prefix(3).compactMap { o in
+            let options = (d["options"] as? [[String: Any]] ?? []).prefix(2).compactMap { o in
                 (o["label"] as? String).map { PickOption(label: $0, detail: o["detail"] as? String ?? "", isGroup: o["group"] as? Bool ?? false) }
             }
             self = .screen(PickScreen(id: id, view: view, title: d["title"] as? String ?? "", options: options,
@@ -63,8 +69,8 @@ public enum PickEvent: Equatable, Sendable {
     }
 }
 
-/// Keys by position, not by character, so 1 to 4 work on every keyboard layout.
+/// Keys by position, not by character, so 1 to 3 work on every keyboard layout.
 public enum PickKeys {
-    private static let places: [UInt16: Int] = [18: 1, 19: 2, 20: 3, 21: 4, 83: 1, 84: 2, 85: 3, 86: 4]
+    private static let places: [UInt16: Int] = [18: 1, 19: 2, 20: 3, 83: 1, 84: 2, 85: 3]
     public static func place(forKeyCode code: UInt16) -> Int? { places[code] }
 }

@@ -37,6 +37,8 @@ fn now_ms() -> u128 {
 pub struct Frame {
     pub key: bool,
     pub data: Vec<u8>,
+    /// Encore: its RTP timestamp, which tells how late it is read.
+    pub stamp: u32,
 }
 
 /// While it is held, the stream runs and only this reads it. Dropped, the stream is left to the idle stop.
@@ -83,7 +85,7 @@ pub struct Watch {
     moved: Arc<AtomicBool>,
     asking: Arc<AtomicBool>,
     /// Access units already cut from what the depacketizer gave, not yet handed on.
-    ready: std::collections::VecDeque<Vec<u8>>,
+    ready: std::collections::VecDeque<(u32, Vec<u8>)>,
     /// A packet went missing: nothing is given until a whole IRAP picture comes.
     broken: bool,
     /// Taken up again at an IRAP after a hole: its RASL pictures refer to what was lost, and aren't given.
@@ -153,7 +155,7 @@ impl Watch {
                 self.let_stream_go().await;
                 return Err("another display is on".into());
             }
-            if let Some(data) = self.ready.pop_front() {
+            if let Some((stamp, data)) = self.ready.pop_front() {
                 let key = has_irap(&data);
                 if key { self.keyframe_at = Instant::now() }
                 if self.broken && !key { self.dropped += 1; continue }
@@ -169,7 +171,7 @@ impl Watch {
                     if self.asked_at.take().is_some() { self.answered += 1 }
                     self.wanted.store(false, Ordering::Relaxed);
                 }
-                return Ok(Some(Frame { key, data }));
+                return Ok(Some(Frame { key, data, stamp }));
             }
             // The sound's RTP: each payload an AAC-ELD access unit (48 kHz, stereo, 480 samples), given on where it is wanted.
             while let Ok(Ok(datagram)) = tokio::time::timeout(Duration::ZERO, self.audio.recv()).await {
@@ -223,7 +225,7 @@ impl Watch {
                 if let Some(frame) = completed.frame {
                     if frame.data.len() > EMPTY { self.busy_at = Instant::now(); }
                     self.count = self.count.wrapping_add(1);
-                    self.ready.push_back(Arc::unwrap_or_clone(frame.data));
+                    self.ready.push_back((completed.ack_ts.unwrap_or(packet.timestamp), Arc::unwrap_or_clone(frame.data)));
                 }
             }
         }

@@ -1,0 +1,11 @@
+# Part of the Encore project (2026-12-26): Google's iris model, kept apart from Encore's own packages.
+[project]
+name = "encore-eyes"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = ["mediapipe==1.5.0", "numpy>=2"]
+
+[tool.uv]
+package = false
+# MediaPipe needs these only for drawing and sound. iris.py does without them, which saves about 150 MB.
+override-dependencies = ["matplotlib ; sys_platform == 'never'", "opencv-contrib-python ; sys_platform == 'never'", "sounddevice ; sys_platform == 'never'"]

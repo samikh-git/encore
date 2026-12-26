@@ -1,8 +1,9 @@
-"""Pick mode: three choices and "None of these" have to reach every request, and nothing runs before "Do it"."""
+"""Pick mode: two choices and "Neither" have to reach every request, and nothing runs before "Do it"."""
 import asyncio
 import functools
 import json
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -70,19 +71,18 @@ class Round:
         await self.p.settled()
 
     async def spell(self, letter):
+        typed = self.p.typed
         while self.p.screen.kind != "letters":
             await self.pick(NONE)
-        for _ in range(3):
-            s = self.p.screen
-            size = len(s.letters) // 3
-            await self.pick(self.labels[s.letters.index(letter) // size])
+        while (s := self.p.screen).kind == "letters" and self.p.typed == typed:
+            await self.pick(self.labels[next(i for i, part in enumerate(self.p._parts(s.letters)) if letter in part)])
 
 
 # --- what is offered
 
 def test_likely_requests_get_their_own_place_and_the_rest_are_grouped():
     options, left = arrange(combine([Candidate(*r) for r in IDEAS], {}, 0))
-    assert len(options) == 3 and not left
+    assert len(options) == 2 and not left
     assert "Reply to this email" in [o.label for o in options]
     assert sorted(c.text for o in options for c in o.items) == sorted(t for t, _, _ in IDEAS)
 
@@ -92,7 +92,7 @@ def test_likely_requests_get_their_own_place_and_the_rest_are_grouped():
 def test_opening_a_group_always_leaves_fewer(n, groups):
     cands = [Candidate(f"request {i}", f"g{i % groups}", (n - i) / n) for i in range(n)]
     options, left = arrange(cands)
-    assert 1 <= len(options) <= 3
+    assert 1 <= len(options) <= 2
     assert all(len(o.items) < n for o in options) or n == 1
     assert sorted(c.text for o in options for c in o.items) + sorted(c.text for c in left) and \
         sum(len(o.items) for o in options) + len(left) == n
@@ -161,7 +161,7 @@ async def test_late_double_and_impossible_picks_are_ignored():
     assert not r.p.pick(place, first)      # still being worked out
     await r.p.settled()
     assert not r.p.pick(1, first)          # would have been "Do it"
-    for bad in (0, 3, NONE, 9, -1):
+    for bad in (0, NONE, 4, 9, -1):
         assert not r.p.pick(bad, r.p.screen.id)
     assert not r.ran
     await r.p.close()
@@ -177,14 +177,17 @@ async def test_none_of_these_never_repeats_an_option():
         assert not now & seen
         seen |= now
         await r.pick(NONE)
-    assert r.p.screen.kind == "apps"
+    assert r.p.screen.kind == "apps" and r.labels == ["Mail", "Notes"]
+    await r.pick(NONE)
+    assert r.p.screen.kind == "apps" and "Music" in r.labels
     await r.pick(NONE)
     assert r.p.screen.kind == "letters"
 
 
 @sync
 async def test_a_wrong_group_can_be_left():
-    r = await Round().start()
+    r = await Round(Ideas([(f"Do thing number{i}", f"Kind{i % 4}", .1) for i in range(10)])).start()
+    await r.pick(NONE)
     a, b = [o for o in r.p.screen.options if len(o.items) > 1][:2]
     await r.pick(a.label)
     for _ in range(4):
@@ -197,12 +200,12 @@ async def test_a_wrong_group_can_be_left():
 @sync
 async def test_an_app_can_always_be_opened():
     r = await Round().start()
-    while r.p.screen.kind != "apps":
+    while "Music" not in r.labels:
         await r.pick(NONE)
     await r.pick("Music")
     await r.pick("Open Music")
     await r.pick("Do it")
-    assert r.ran == ["Open Music"] and r.p.picks <= 5
+    assert r.ran == ["Open Music"] and r.p.picks <= 6
 
 
 @sync
@@ -246,6 +249,59 @@ async def test_a_broken_or_slow_model_leaves_the_habits(monkeypatch):
 async def test_with_nothing_to_go_on_there_are_still_apps_and_letters():
     assert (await Round(Ideas(rows=[])).start()).p.screen.kind == "apps"
     assert (await Round(Ideas(rows=[]), apps=()).start()).p.screen.kind == "letters"
+
+
+@sync
+async def test_first_come_the_two_likeliest_by_themselves_and_chance_says_which_is_on_top():
+    tops = set()
+    for _ in range(30):
+        r = await Round().start()
+        assert set(r.labels) == {"Reply to this email", "Archive this email"} or set(r.labels) == {"Reply to this email", "Find mail from Ana"}
+        assert all(len(o.items) == 1 for o in r.p.screen.options)
+        tops.add(r.labels[0])
+    assert len(tops) == 2
+
+
+@pytest.mark.parametrize("text,p", [(t, p) for t, _, p in IDEAS])
+@sync
+async def test_every_suggestion_is_reached_in_a_few_picks(text, p):
+    r = await Round().start()
+    while text not in r.labels:
+        inside = [o.label for o in r.p.screen.options if text in [c.text for c in o.items]]
+        await r.pick(inside[0] if inside else NONE)
+    await r.pick(text)
+    await r.pick("Do it")
+    assert r.ran == [text] and r.p.picks <= 5
+
+
+@sync
+async def test_every_letter_is_two_way_picks_away():
+    r = await Round(Ideas(rows=[]), apps=()).start()
+    for letter in suggest.LETTERS[:-1]:
+        before = r.p.picks
+        await r.spell(letter)
+        assert r.p.typed == letter and r.p.picks - before <= 6
+        while r.p.typed:
+            await r.pick(NONE)
+
+
+@sync
+async def test_the_log_gives_comparisons_and_back_takes_one_back(tmp_path):
+    r = await Round().start()
+    first = r.labels
+    await r.pick(first[1])
+    await r.pick("Back")
+    await r.pick(first[0])
+    await r.pick("Do it")
+    other = await Round().start()
+    await other.pick(NONE)
+    log = tmp_path / "e.jsonl"
+    log.write_text("\n".join(json.dumps({"kind": k, "ts": 1.0, **d}) for k, d in r.logged + other.logged))
+    kept, neither = report.read_pairs(log)
+    assert [kept.top, kept.bottom] == first and kept.took == first[0] and kept.seconds >= 0
+    assert (kept.p_top > kept.p_bottom) == (first[0] == "Reply to this email")
+    assert neither.took == "" and report.compare([kept, neither]).startswith("2 comparisons, neither in 50%.")
+    assert report.read_pairs(tmp_path / "none") == [] and report.compare([]) == ""
 
 
 # --- memory
@@ -321,7 +377,7 @@ async def test_the_model_gets_the_moment_and_the_log_gets_the_odds():
     screen = next(d for k, d in r.logged if k == "pick_screen")
     assert [len(x) for x in screen["p"]] == [len(x) for x in screen["shown"]] == [len(x) for x in screen["habit"]]
     p, habit = (sum(map(sum, screen[k])) for k in ("p", "habit"))
-    assert .9 < p <= 1.01 and 0 < habit < p
+    assert .3 < p <= 1.01 and 0 < habit < p
     assert all(h <= q + .002 for a, b in zip(screen["habit"], screen["p"]) for h, q in zip(a, b))
 
 
@@ -505,3 +561,15 @@ def test_worse_headsets_do_worse():
     perfect, some, bad = (report.simulate([3, 4], e) for e in (0, .05, .2))
     assert perfect == (1, 0, 3.5)
     assert some[0] > bad[0] and some[1] < bad[1] and some[2] < bad[2]
+
+
+def test_the_log_says_whether_a_pick_was_made_with_the_eyes() -> None:
+    logged: list[dict[str, object]] = []
+    picker = object.__new__(Picker)
+    picker.closed, picker._work, picker.picks, picker.round = False, None, 0, "r"
+    picker._shown_at = 0.0
+    picker.screen = SimpleNamespace(id=1, none="Neither", options=[])  # type: ignore[assignment]
+    picker._log = lambda kind, **d: logged.append(d)  # type: ignore[method-assign]
+    picker._start = lambda work: work.close()  # type: ignore
+    assert picker.pick(NONE, 1, by="eyes") and picker.pick(NONE, 1)
+    assert [d["by"] for d in logged] == ["eyes", "hand"]

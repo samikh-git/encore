@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from encore.cleanup import make_private, prune
+from encore.discreet import Veil
 
 from ..types import ActionResult, ReflectionDecision, ScreenFrame, format_ts
 
@@ -296,6 +297,7 @@ class HistoryStore:
         self.frames_dir = self.session_dir / "frames"
         self.history_path = self.session_dir / "history.txt"
         self.events_path = self.session_dir / "events.jsonl"
+        self.veil = Veil()
         self._event_seq = 0
         self._event_writer_id = uuid.uuid4().hex
         self._entry_cache: dict[str, tuple[int, int, list[tuple[datetime, list[str], Path]]]] = {}
@@ -380,16 +382,19 @@ class HistoryStore:
         prune(self.runs_root, **self._keep)
 
     def log_user_input(self, text: str, *, source: str, ts: float | None = None) -> None:
+        self.veil.asked(text)
         self._append_line(f"[{format_ts(ts)}] [USER:{source}] {text}")
         self._append_event("user_input", ts=ts, source=source, text=text)
 
     def log_actions(self, step: int, raw_lines: str, results: list[ActionResult], *, ttft_ms: float | None = None) -> None:
         ttft = f" ttft={ttft_ms:.1f}ms" if ttft_ms is not None else ""
+        done = [self.veil.result(r.to_dict()) for r in results]
+        raw_lines = self.veil.answer(raw_lines, [r.command for r in results])
         self._append_line(f"[{format_ts()}] [FAST_ACTION step={step}{ttft}]")
-        for r in results:
+        for r, kept in zip(results, done):
             status = "OK" if r.ok else f"ERR({r.error})"
             sim = " [dry-run]" if r.simulated else ""
-            self._append_line(f"  - [{format_ts(r.finished_at)}] {r.command.raw} -> {status} ({r.elapsed_ms:.1f}ms){sim}")
+            self._append_line(f"  - [{format_ts(r.finished_at)}] {kept['raw']} -> {status} ({r.elapsed_ms:.1f}ms){sim}")
         if not results and raw_lines.strip():
             self._append_line(f"  - raw: {raw_lines.strip()}")
         self._append_event(
@@ -397,7 +402,7 @@ class HistoryStore:
             step=step,
             ttft_ms=round(ttft_ms, 1) if ttft_ms is not None else None,
             raw=raw_lines.strip(),
-            results=[r.to_dict() for r in results],
+            results=done,
         )
 
     def log_reflection(
@@ -408,16 +413,17 @@ class HistoryStore:
         elapsed_ms: float,
         reasoning_preview: str = "",
     ) -> None:
-        payload = json.dumps(decision.model_dump(), ensure_ascii=False)
+        kept = {k: self.veil.text(v) if isinstance(v, str) else v for k, v in decision.model_dump().items()}
+        payload = json.dumps(kept, ensure_ascii=False)
         self._append_line(f"[{format_ts()}] [LOW_THINK_REFLECT step={step} {elapsed_ms:.1f}ms] {payload}")
         if reasoning_preview:
-            compact = reasoning_preview.replace("\n", " ").strip()[:240]
+            compact = self.veil.text(reasoning_preview).replace("\n", " ").strip()[:240]
             self._append_line(f"  - low_think_summary: {compact}")
         self._append_event(
             "reflection",
             step=step,
             elapsed_ms=round(elapsed_ms, 1),
-            decision=decision.model_dump(),
+            decision=kept,
         )
 
     def log_eviction(self, dropped: int, kept: int, est_tokens: int) -> None:

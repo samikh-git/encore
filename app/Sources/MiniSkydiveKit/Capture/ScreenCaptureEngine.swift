@@ -174,8 +174,133 @@ public final class ScreenCaptureEngine: NSObject, SCStreamOutput, SCStreamDelega
     private var lastEmitTime: CFAbsoluteTime = 0
     private let minIntervalSeconds: CFAbsoluteTime = 0.22 // up to ~4.5 FPS during motion
 
+    // Private apps and websites. `covered` are the processes the running capture leaves out, `forSite` those of them that are
+    // browsers showing a private website. They come back when they show something else.
+    private let privacyLock = NSLock()
+    private var privateApps: [String] = []
+    private var privateSites: [String] = []
+    private var forSite: Set<pid_t> = []
+    private var siteSeen: [pid_t: CFAbsoluteTime] = [:]
+    private var covered: Set<pid_t> = []
+    private var quietUntil: CFAbsoluteTime = 0
+    private var refreshing = false
+    private var watching = false
+
     public override init() {
         super.init()
+    }
+
+    /// These are left out of every picture from now on. Returns once that is so.
+    public func setPrivate(apps: [String], sites: [String]) async {
+        privacyLock.withLock {
+            privateApps = apps
+            privateSites = sites
+            covered = []   // no picture is used until the capture leaves them out
+        }
+        await coverPrivateApps()
+    }
+
+    private enum Reason { case app, site }
+
+    private func whyPrivate(_ pid: pid_t, _ bundleId: String?) -> Reason? {
+        let (apps, sites) = privacyLock.withLock { (privateApps, privateSites) }
+        if PrivateApps.contains(bundleId, in: apps) { return .app }
+        let now = CFAbsoluteTimeGetCurrent()
+        switch PrivateSites.shown(by: pid, bundleId: bundleId, list: sites) {
+        case .yes:
+            privacyLock.withLock { siteSeen[pid] = now }
+            return .site
+        case .unknown:
+            return .site
+        case .no:
+            // The address changes before the page does, so the old page may still be visible for a moment.
+            return privacyLock.withLock { now - (siteSeen[pid] ?? 0) < 1 } && !sites.isEmpty ? .site : nil
+        }
+    }
+
+    /// Pictures already on their way were made with the old rule, so skip those too.
+    private func nowCovers(_ hidden: [pid_t: Reason]) {
+        let watch = privacyLock.withLock { () -> Bool in
+            covered = Set(hidden.keys)
+            forSite = Set(hidden.filter { $0.value == .site }.keys)
+            quietUntil = CFAbsoluteTimeGetCurrent() + 0.3
+            defer { watching = watching || !forSite.isEmpty }
+            return !watching && !forSite.isEmpty
+        }
+        if watch { watchSites() }
+    }
+
+    private func aSiteWasLeft() -> Bool {
+        privacyLock.withLock { forSite }.contains { whyPrivate($0, NSRunningApplication(processIdentifier: $0)?.bundleIdentifier) == nil }
+    }
+
+    /// A hidden browser causes no new pictures, so look now and then whether it may be shown again.
+    private func watchSites() {
+        Task { [weak self] in
+            while true {
+                try? await Task.sleep(nanoseconds: 700_000_000)
+                guard let self else { return }
+                if self.aSiteWasLeft() { await self.coverPrivateApps() }
+                let done = self.privacyLock.withLock { () -> Bool in
+                    if self.forSite.isEmpty || self.stream == nil { self.watching = false }
+                    return !self.watching
+                }
+                if done { return }
+            }
+        }
+    }
+
+    /// True if a picture made just now may show a private app, e.g. one opened a moment ago.
+    private func mayShowPrivateApp(queued: Bool) -> Bool {
+        let (none, covered, quiet) = privacyLock.withLock { (privateApps.isEmpty && privateSites.isEmpty, self.covered, quietUntil) }
+        if none { return false }
+        if queued, CFAbsoluteTimeGetCurrent() < quiet { return true }
+        let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]]
+        return PrivateApps.exposed(windows: rows, covered: covered) {
+            whyPrivate($0, NSRunningApplication(processIdentifier: $0)?.bundleIdentifier) != nil
+        }
+    }
+
+    /// Makes the running capture leave out the private apps that are open now.
+    private func coverPrivateApps() async {
+        guard let running = stream,
+              let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false),
+              let display = content.displays.first(where: { $0.displayID == activeDisplayId }) else { return }
+        let (filter, hidden) = filter(for: display, in: content)
+        do {
+            try await running.updateContentFilter(filter)
+        } catch {
+            onError?("Could not leave out private apps: \(error.localizedDescription)")
+            return
+        }
+        guard running === stream else { return }
+        currentFilter = filter
+        nowCovers(hidden)
+    }
+
+    private func filter(for display: SCDisplay, in content: SCShareableContent) -> (SCContentFilter, [pid_t: Reason]) {
+        let myPid = ProcessInfo.processInfo.processIdentifier
+        var why: [pid_t: Reason] = [:]
+        let hidden = content.applications.filter { app in
+            why[app.processID] = whyPrivate(app.processID, app.bundleIdentifier)
+            return why[app.processID] != nil
+        }
+        let own = includeOwnWindows ? [] : content.applications.filter { $0.processID == myPid }
+        return (SCContentFilter(display: display, excludingApplications: hidden + own, exceptingWindows: []), why)
+    }
+
+    private func coverSoon() {
+        let start = privacyLock.withLock { () -> Bool in
+            defer { refreshing = true }
+            return !refreshing
+        }
+        guard start else { return }
+        Task { [weak self] in
+            await self?.coverPrivateApps()
+            try? await Task.sleep(nanoseconds: 300_000_000)  // an app that macOS doesn't list yet
+            guard let self else { return }
+            self.privacyLock.withLock { self.refreshing = false }
+        }
     }
 
     /// Update capture max-edge resolution (`640...3840`) and JPEG quality (`30...95`) from backend config.
@@ -233,7 +358,7 @@ public final class ScreenCaptureEngine: NSObject, SCStreamOutput, SCStreamDelega
 
         let preferredId = await MainActor.run { Self.preferredActiveDisplayID() }
         do {
-            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
             let mainId = CGMainDisplayID()
             guard let display = content.displays.first(where: { $0.displayID == preferredId })
                 ?? content.displays.first(where: { $0.displayID == mainId })
@@ -244,12 +369,8 @@ public final class ScreenCaptureEngine: NSObject, SCStreamOutput, SCStreamDelega
             }
             activeDisplayId = display.displayID
 
-            let myPid = ProcessInfo.processInfo.processIdentifier
-            let excludedApps: [SCRunningApplication] = includeOwnWindows
-                ? []
-                : content.applications.filter { $0.processID == myPid }
-
-            let filter = SCContentFilter(display: display, excludingApplications: excludedApps, exceptingWindows: [])
+            let (filter, hidden) = filter(for: display, in: content)
+            nowCovers(hidden)
             let cfg = SCStreamConfiguration()
 
             let (outW, outH) = Self.scaledDimensions(
@@ -306,6 +427,16 @@ public final class ScreenCaptureEngine: NSObject, SCStreamOutput, SCStreamDelega
     /// static), which can leave post-action verification with a stale pre-action frame. This pull path
     /// always captures the current display so the runtime can confirm an action's real visual result.
     public func captureFreshFrame() async -> (Data, CapturedFrameMeta)? {
+        if aSiteWasLeft() { await coverPrivateApps() }
+        for _ in 0..<2 {
+            let picture = await captureOnce()
+            if !mayShowPrivateApp(queued: false) { return picture }
+            await coverPrivateApps()
+        }
+        return nil
+    }
+
+    private func captureOnce() async -> (Data, CapturedFrameMeta)? {
         let preferredId = await MainActor.run { Self.preferredActiveDisplayID() }
         if !isCapturing || preferredId != activeDisplayId {
             await start(includeOwnWindows: includeOwnWindows)
@@ -384,6 +515,11 @@ public final class ScreenCaptureEngine: NSObject, SCStreamOutput, SCStreamDelega
         }
         let now = CFAbsoluteTimeGetCurrent()
         if (now - lastEmitTime) < minIntervalSeconds { return }
+
+        if mayShowPrivateApp(queued: true) {
+            coverSoon()
+            return
+        }
 
         guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         let ciImage = CIImage(cvPixelBuffer: pixelBuffer)

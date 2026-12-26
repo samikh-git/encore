@@ -12,7 +12,7 @@ from skydive_agent.actions.executor import DryRunExecutor
 from skydive_agent.types import ActionCommand, ActionResult, ScreenFrame
 
 from .elements import ElementSource, NullElementSource, Scene, UIElement, norm
-from . import safety
+from . import privacy, safety
 from .review import Opinion, Reviewer
 from .safety import POINTER_VERBS, Approver, Verdict, assess
 
@@ -71,6 +71,7 @@ class GuardedExecutor:
         self._goal, self._coord_space = goal, coord_space  # a goal of None means nobody asked for anything
         self._on_declined = on_declined
         self._on_action = on_action
+        self.asked: Callable[[str, bool], None] = lambda reason, yes: None  # hears every question and its answer
         self.log: list[Recorded] = []
         # During a replay the steps are already known, so only what the safety check needs is read.
         self.replaying = False
@@ -206,6 +207,9 @@ class GuardedExecutor:
         if verb in KEYS and not self.replaying and not await self._opened_app_is_in_front():
             return refuse("the app that was just opened isn't in front yet; look at the screen again")
         before = await (self.front() if self.replaying else self.scene())
+        if verb not in ("open_app", "open_url") and await self._private(before, points):
+            return refuse("blocked: the user keeps this app or website private, so you can't see or use it. Don't look for "
+                          "another way in. Tell the user this step is theirs")
         targets = [await self._target(before, p) for p in points]
         verdict = assess(verb, cmd.args, scene=before, targets=targets, goal=goal, copied=self._copied())
         if verdict.risk != "allow":
@@ -239,6 +243,16 @@ class GuardedExecutor:
             if self._on_action is not None:
                 await self._on_action(self.log[-1])
         return result
+
+    async def _private(self, before: Scene | None, points: list[tuple[float, float]]) -> bool:
+        """Would this land in an app the user keeps out of sight? Keys go to the front app, clicks to what is under them."""
+        if not points:
+            return before is not None and before.private
+        for p in points:
+            owner = await asyncio.to_thread(self.elements.app_at, *p)
+            if await asyncio.to_thread(privacy.is_private, owner[0]) if owner else before is not None and before.private:
+                return True
+        return False
 
     async def _clear(self, verdict: Verdict, verb: str, cmd: ActionCommand, before: Scene | None, points: list,
                      targets: list[UIElement | None], goal: str, frame: ScreenFrame | None) -> Verdict:
@@ -311,6 +325,7 @@ class GuardedExecutor:
     async def _ask(self, reason: str, goal: str) -> Verdict:
         question = f"Encore wants to {reason}." + (f"\n\nYour request: {goal[:120]}" if goal else "")
         yes = await (self.approve or safety.mac_dialog)(question)
+        self.asked(reason, bool(yes))
         return Verdict("allow" if yes else "ask", reason)
 
     def _copied(self) -> bool:

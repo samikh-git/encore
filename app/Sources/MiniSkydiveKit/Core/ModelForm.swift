@@ -45,6 +45,11 @@ public struct ModelForm: Sendable {
     /// Does a key entered for the saved address belong to this one too?
     public func keyFits(_ address: String) -> Bool { Self.sameServer(saved.address, address) }
 
+    /// A middleman that passes requests on to many companies, each with its own rules.
+    public static func isOpenRouter(_ choice: ModelChoice) -> Bool {
+        choice.connection == "deepseek" && URLComponents(string: choice.address)?.host?.lowercased() == "openrouter.ai"
+    }
+
     public static func sameServer(_ a: String, _ b: String) -> Bool {
         guard let x = URLComponents(string: a), let y = URLComponents(string: b) else { return false }
         return x.scheme == y.scheme && x.host == y.host && x.port == y.port

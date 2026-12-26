@@ -676,13 +676,12 @@ def test_single_esc_or_stop_prevents_watch_from_resurrecting_stopped_task(tmp_pa
             assert len(watch_calls) == 0, f"Watch resurrected task after user Stop/Esc: {watch_calls}"
 
 
-@pytest.mark.parametrize("history_available", [True, False])
-def test_backed_off_watch_archives_without_running_llm(tmp_path, monkeypatch, capsys, history_available):
+def test_backed_off_watch_neither_asks_nor_saves(tmp_path):
     from skydive_agent.api.skydive_session import SkydiveAppSession
 
     class NoLLM:
         async def stream_fast_action(self, *_args):
-            raise AssertionError("archive-only watch must not call the model")
+            raise AssertionError("a backed-off watch must not call the model")
             yield
 
     cfg = AppConfig(vad=VADConfig(backend="energy"), agent=AgentConfig(dry_run=True, proactive_screen_watch=True))
@@ -692,27 +691,12 @@ def test_backed_off_watch_archives_without_running_llm(tmp_path, monkeypatch, ca
     session = SkydiveAppSession(None, rt)
     session.live_on = True
     session._consecutive_watch_noops = 6
-    session._last_bg_archive_at = float("-inf")
     frame = ScreenFrame(jpeg_bytes=_jpeg(), width=800, height=500, seq=10, ts=0.1)
-
-    if not history_available:
-        def save_failed(_frame, *, label):
-            assert label == "background_observe"
-            raise OSError("synthetic disk failure")
-
-        monkeypatch.setattr(session.runtime.history, "save_frame", save_failed)
 
     asyncio.run(session._maybe_trigger_screen_watch({"change_ratio": 0.4}, frame_override=frame))
 
-    if not history_available:
-        assert session.runtime._latest_frame is None
-        assert "Could not archive background frame" in capsys.readouterr().out
-        return
-
-    assert session.runtime._latest_frame is not None
-    assert session.runtime._latest_frame.seq == session.runtime._frame_seq
-    events = (session.runtime.history.session_dir / "events.jsonl").read_text(encoding="utf-8")
-    assert any(json.loads(line).get("label") == "background_observe" for line in events.splitlines())
+    assert session.runtime._latest_frame is None
+    assert not list(tmp_path.glob("*/frames/*"))
 
 
 # === test_post_action_fresh_frame.py ===

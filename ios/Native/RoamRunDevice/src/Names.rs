@@ -47,6 +47,8 @@ fn place(apps: &[Named], path: &str) -> Option<Place> {
     // System paths may or may not say that they are on the private volume.
     fn plain(path: &str) -> &str {path.strip_prefix("/private").unwrap_or(path)}
     if plain(path)=="/System/Library/CoreServices/SpringBoard.app/SpringBoard" {return Some(Place::Home)}
+    // Encore: Search is a hidden system app, so it isn't in the list. Installed apps live elsewhere and can't pass for it.
+    if matches!(plain(path),"/Applications/Spotlight.app/Spotlight"|"/System/Applications/Spotlight.app/Spotlight"|"/System/Library/CoreServices/Spotlight.app/Spotlight") {return Some(Place::App("com.apple.Spotlight".into()))}
     apps.iter().find(|(_,_,folder)|!folder.is_empty() && plain(path).strip_prefix(plain(folder).trim_end_matches('/')).is_some_and(|rest|rest.starts_with('/')))
         .map(|(_,id,_)|Place::App(id.clone()))
 }
@@ -136,6 +138,25 @@ pub unsafe extern "C" fn flight_resolve_application(names:*mut FlightNames, devi
     });
     found.map(c_string).unwrap_or(std::ptr::null_mut())
 }
+fn whose(list: &FlightNames, link: &RRDevice, pid: i32) -> Option<Place> {
+    let path=u32::try_from(pid).ok().and_then(|pid|program(link,pid))?;
+    let mut kept=list.0.lock().unwrap_or_else(|e|e.into_inner());
+    if kept.is_none() {*kept=fetch(link,2200).map(|apps|(Instant::now(),apps));}
+    place(kept.as_ref().map_or(&[],|(_,apps)|apps.as_slice()),&path)
+}
+/// Encore: the identifier of the app that `pid` belongs to, or "home" for the
+/// Home Screen. Null when it can't tell. Sends no input.
+/// # Safety
+/// Both handles are live. The caller frees the answer with rr_string_free.
+#[no_mangle]
+pub unsafe extern "C" fn flight_identify(names:*mut FlightNames, device:*mut RRDevice, pid:i32)->*mut c_char {
+    let (Some(list),Some(link))=(unsafe{names.as_ref()},unsafe{device.as_ref()}) else {return std::ptr::null_mut()};
+    match whose(list,link,pid) {
+        Some(Place::Home) => c_string("home".into()),
+        Some(Place::App(id)) => c_string(id),
+        None => std::ptr::null_mut(),
+    }
+}
 /// Brings the app that `pid` belongs to back to the front, or the Home Screen
 /// if that is what was there. Null, and nothing happens, when it can't tell.
 /// # Safety
@@ -143,12 +164,7 @@ pub unsafe extern "C" fn flight_resolve_application(names:*mut FlightNames, devi
 #[no_mangle]
 pub unsafe extern "C" fn flight_bring_back(names:*mut FlightNames, device:*mut RRDevice, pid:i32)->*mut c_char {
     let (Some(list),Some(link))=(unsafe{names.as_ref()},unsafe{device.as_ref()}) else {return std::ptr::null_mut()};
-    let found=u32::try_from(pid).ok().and_then(|pid|program(link,pid)).and_then(|path|{
-        let mut kept=list.0.lock().unwrap_or_else(|e|e.into_inner());
-        if kept.is_none() {*kept=fetch(link,2200).map(|apps|(Instant::now(),apps));}
-        place(kept.as_ref().map_or(&[],|(_,apps)|apps.as_slice()),&path)
-    });
-    match found {
+    match whose(list,link,pid) {
         Some(Place::Home) => unsafe{rr_device_button(device,c"home".as_ptr())},
         Some(Place::App(id)) => CString::new(id).map_or(std::ptr::null_mut(),|id|unsafe{rr_device_activate(device,id.as_ptr())}),
         None => std::ptr::null_mut(),

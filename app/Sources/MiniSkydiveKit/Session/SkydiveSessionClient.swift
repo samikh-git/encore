@@ -178,7 +178,9 @@ public final class SkydiveSessionClient: NSObject, URLSessionWebSocketDelegate {
     // Pick mode
     public func setPickMode(_ on: Bool) { sendJSON(type: "pick.enable", data: ["on": on]) }
     public func openPick() { sendJSON(type: "pick.open", data: [:]) }
-    public func choosePick(_ place: Int, screen: Int) { sendJSON(type: "pick.choose", data: ["place": place, "screen": screen]) }
+    public func choosePick(_ place: Int, screen: Int, by: String) {
+        sendJSON(type: "pick.choose", data: ["place": place, "screen": screen, "by": by])
+    }
     public func closePick() { sendJSON(type: "pick.close", data: [:]) }
     public func requestPickReport() { sendJSON(type: "pick.report", data: [:]) }
 
@@ -290,6 +292,17 @@ public final class SkydiveSessionClient: NSObject, URLSessionWebSocketDelegate {
         } catch {
             return .failure(error)
         }
+    }
+
+    /// Changes one thing the agent has to know at once. False if it didn't hear it.
+    public static func tellAgent(wsURL: URL, _ path: String, method: String, _ body: [String: Any] = [:]) async -> Bool {
+        var req = AgentAccess.request(httpBaseURL(from: wsURL).appendingPathComponent(path))
+        req.httpMethod = method
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.timeoutInterval = 6.0
+        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        guard let (_, resp) = try? await URLSession.shared.data(for: req) else { return false }
+        return (200..<300).contains((resp as? HTTPURLResponse)?.statusCode ?? 0)
     }
 
     // MARK: - Internal Socket Management

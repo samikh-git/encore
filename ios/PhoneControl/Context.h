@@ -30,6 +30,10 @@ void flight_names_free(FlightNames *);
 bool flight_names_load(FlightNames *, RRDevice *);
 char *flight_resolve_application(FlightNames *, RRDevice *, const char *name);
 
+// Encore: which app a process belongs to, as its identifier, or "home". Null
+// when it can't tell. Safe beside inputs.
+char *flight_identify(FlightNames *, RRDevice *, int32_t pid);
+
 // Bring the app a process belongs to back to the front, or the Home Screen if
 // that is what it was. Its identity stays here. Null, and no input, when it
 // can't tell.

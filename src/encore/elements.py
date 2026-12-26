@@ -12,6 +12,8 @@ import sys
 import time
 from dataclasses import dataclass, replace
 
+from . import privacy
+
 # Controls that belong to the app itself and keep their name between visits.
 STABLE_ROLES = frozenset({
     "AXButton", "AXMenuItem", "AXMenuBarItem", "AXMenuButton", "AXPopUpButton", "AXTextField",
@@ -53,6 +55,7 @@ class Scene:
     window: str = ""          # the front window's title
     default_button: str = ""  # the button that Return presses
     secure_input: bool = False  # macOS says a password field somewhere has the keyboard
+    private: bool = False     # the user keeps this app out of sight, so nothing in it was read
 
     def at(self, px: float, py: float) -> UIElement | None:
         """The smallest named control under a point."""
@@ -161,7 +164,7 @@ class MacElementSource(ElementSource):
     def find(self, role: str, label: str, near: tuple[float, float], path: tuple[str, ...] = ()) -> UIElement | None:
         def search(AS):
             front = self._front_app()
-            if front is None:
+            if front is None or privacy.is_private(front[0]):
                 return None
             want, other = norm(label), []
             for e in self._walk(AS, self._window(AS, front[0]), self._bounds(), [0]):
@@ -307,6 +310,8 @@ class MacElementSource(ElementSource):
         if front is None:
             return None
         pid, app = front
+        if privacy.is_private(pid):
+            return Scene(app, private=True)
         focused, bounds = "", self._bounds()
         err, ref = AS.AXUIElementCopyAttributeValue(AS.AXUIElementCreateApplication(pid), "AXFocusedUIElement", None)
         if err == AS.kAXErrorCannotComplete:
@@ -328,6 +333,10 @@ class MacElementSource(ElementSource):
     def _hit(self, AS, root, px: float, py: float) -> UIElement | None:
         bounds = ox, oy, dw, dh = self._bounds()
         err, ref = AS.AXUIElementCopyElementAtPosition(root, ox + px * dw, oy + py * dh, None)
+        if err == 0 and ref is not None:
+            err, pid = AS.AXUIElementGetPid(ref, None)
+            if err == 0 and privacy.is_private(pid):
+                return None
         chain, found = [], None  # from the control up to its window
         while err == 0 and ref is not None and len(chain) < 40:
             a = self._read(AS, ref)

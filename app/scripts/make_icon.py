@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Draws Encore's icon: the repeat sign from sheet music, white on red. Writes AppIcon.icns and BrandMark.png.
+"""Draws Encore's icon: the repeat sign from sheet music, white on red. Writes AppIcon.icns, BrandMark.png and the iPhone icon.
 
 Same proportions as Swiss.mark in SwissStyle.swift.
 """
@@ -42,6 +42,11 @@ def draw(size: int, margin: float = 100 / 1024) -> Image.Image:
 def main() -> None:
     out = Path(__file__).resolve().parent.parent / "Resources"
     draw(256, margin=0).save(out / "BrandMark.png", optimize=True)
+    # iOS rounds the corners itself and wants no transparency.
+    phone = Image.new("RGB", (1024, 1024), RED[:3])
+    mark = draw(1024, margin=0)
+    phone.paste(mark, (0, 0), mark)
+    phone.save(out.parent.parent / "ios/App/Assets.xcassets/AppIcon.appiconset/icon.png", optimize=True)
     iconset = out / "AppIcon.iconset"
     shutil.rmtree(iconset, ignore_errors=True)
     iconset.mkdir()

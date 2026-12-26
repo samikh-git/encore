@@ -3,7 +3,7 @@
 **Today, Encore collects nothing for research.** There is no usage tracking in the code. To do its work, Encore does send
 requests, screenshots and parts of your activity log to the model you chose, as the [README](README.md) describes. We don't receive any of it.
 
-This page says what we want to study, the rules we will keep to, and the plan. Status: stage 1 is built and not yet judged, 25 December 2026. The
+This page says what we want to study, the rules we will keep to, and the plan. Status: stage 1 is built and not yet judged, 26 December 2026. The
 other stages are a proposal. Any change that would send data to us, or record more on your Mac, has to change this page first.
 
 ## The question
@@ -104,20 +104,46 @@ per round, from an estimated 0.8 to 16.6 million [4].
 
 - **Always on the future.** Learn from the earlier weeks, test on the later ones. For stages 4 and 5, also on people left out completely.
 - **All methods get the same requests:** your most frequent requests, habit and model (today), memory, ranking, and the trained model.
-- **What counts:** the wanted request, or its group, is on the first screen. Also picks per request and seconds until the suggestions show.
+- **What counts:** the wanted request is one of the two on the first screen. Also picks per request and seconds until the suggestions show.
+  Numbers measured when the first screen had three places can't be compared directly with new ones.
 - **What is enough:** at least 5 points better, with a 95% range above 0. That takes roughly 600 test requests.
 - **We write the test down before we see the results,** and publish them either way.
 
+### Two at a time
+
+A screen of suggestions compares two of them, and the third choice is "Neither". Choices between two are easier to study than a pick from a
+longer list. Which of the two is on top is left to chance, so that a liking for the place isn't mistaken for a liking for the suggestion.
+
+Only choices between two single requests count as comparisons. "Neither" counts as one where neither was taken. A pick undone with "Back" is
+left out. The first screen of suggestions never holds groups; after "Neither", groups can appear. The screens reached by spelling are not
+left to chance, though a choice between two requests there is counted too.
+
 ### What Encore logs
 
-- While Pick mode is on: how likely each suggestion was, how much of that came from your past, what the model thought you were trying to
-  finish, and the app each request was made in. While it is off, none of this is logged.
-- What came before a request and how it turned out can be read from the activity log Encore already keeps.
+While Pick mode is on, this goes into the activity log. While it is off, none of it is logged.
+
+- **Each screen shown:** the app in front and what was offered in which place: requests (also those inside a group), app names, letters, or
+  "Do it" and "Back". For suggestions also how likely each one was and how much of that came from your past.
+- **Each pick:** what you took, or "Neither" and the like, whether by hand or by eyes, and how many seconds it took. Using "Back" to undo a
+  choice is noted too. Picked letters show what you spelled.
+- **Each round:** what the model thought you were trying to finish, and either the request that ran, with the number of picks and seconds, or
+  why the panel closed.
+- **The app each request was made in,** also for requests you didn't choose in Pick mode.
+
+What came before a request and how it turned out can be read from the activity log Encore already keeps.
+
+The log stays in Encore's `runs` folder on your Mac, and we don't receive it. To make suggestions, the model you chose gets some of the same
+things, such as past requests with their app, what you turned down and what you spelled.
+
+You can also pick by looking (off by default, see the [README](README.md#use)). Of this, the activity log only notes that a pick was made by
+eyes. What Encore learns about your eyes is kept as numbers in its settings, and the optional dot test saves its measurements, also numbers,
+in a file on your Mac. Camera pictures are not kept.
 
 **First look, 25 December:** of 52 earlier requests, three guesses from the past alone would have had 13% with memory, 15% with habit and
 13% with your most frequent requests. That is a difference of one request, on one day of mostly one-off requests, so it says nothing yet.
 The first try with the real model showed one mistake: memory trusted ten different follow-ups as much as one that keeps coming back. That is fixed.
-The report in the [README](README.md#use) repeats this test on whatever is in the log.
+The report in the [README](README.md#use) repeats this test on whatever is in the log, now with two guesses instead of three, so its numbers
+can't be compared directly with these.
 
 ## The rules
 
@@ -135,7 +161,7 @@ The report in the [README](README.md#use) repeats this test on whatever is in th
 
 | Risk | Answer |
 |---|---|
-| Suggestions keep repeating your old habits | Learn from typed requests too, and keep "None of these" |
+| Suggestions keep repeating your old habits | Learn from typed requests too, and keep "Neither" |
 | It feels like being watched | The trail is off by default, visible and easy to delete. A wrong guess costs one key press |
 | A trap in a web page or button name teaches it something bad | Names are data, never instructions. A suggestion can still be to send something, but sending, paying and deleting always ask first |
 | Someone sends false changes to steer everyone | One person's change is limited. With two operators false ones are harder to spot, so this needs testing |

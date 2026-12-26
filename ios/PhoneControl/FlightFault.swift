@@ -4,7 +4,7 @@ import Foundation
 /// A failure the owner can act on. The code is stable: it appears on screen, in
 /// the copied report. Never reuse a number.
 struct FlightFault: Error, Equatable, Sendable {
-    enum Fix: Equatable, Sendable { case retry, pair, appSettings }
+    enum Fix: Equatable, Sendable { case retry, pair, appSettings, install }
     let code: Int
     let title: String
     /// What happened, in one or two sentences.
@@ -22,6 +22,12 @@ struct FlightFault: Error, Equatable, Sendable {
         return copy
     }
     static func == (a: Self, b: Self) -> Bool { a.code == b.code }
+    /// Any error as a fault. One that Encore doesn't know keeps its domain and number, never its text.
+    static func from(_ error: Error) -> Self {
+        if let fault = error as? Self { return fault }
+        let e = error as NSError
+        return internalProblem.traced("\(e.domain) \(e.code)")
+    }
 }
 extension FlightFault: LocalizedError { var errorDescription: String? { message } }
 
@@ -133,6 +139,41 @@ extension FlightFault {
         steps: ["Open **Settings › Privacy & Security › Developer Mode** and turn it on.",
                 "Restart, unlock, tap **Turn On** and enter your passcode.",
                 "Come back and tap **Try again**."])
+    static let supportWiFi = Self(code: 41, title: "Join Wi-Fi",
+        message: "Encore downloads and installs the control files over Wi-Fi only.",
+        steps: ["Join a Wi-Fi network with internet access.",
+                "Tap **Try again**."], fix: .install)
+    static let download = Self(code: 42, title: "The download didn’t finish",
+        message: "GitHub and its backup, jsDelivr, didn’t answer. Finished files are kept.",
+        steps: ["Check that this Wi-Fi has internet access.",
+                "Tap **Try again**.",
+                "If your network blocks both sites, use another Wi-Fi network."], fix: .install)
+    static let storage = Self(code: 43, title: "Free up some space",
+        message: "The control files need about 60 MB while they install.",
+        steps: ["Make room in **Settings › General › iPhone Storage**.",
+                "Tap **Try again**."], fix: .install)
+    static let integrity = Self(code: 44, title: "The files didn’t match",
+        message: "A downloaded file wasn’t the one Apple made, so nothing was installed.",
+        steps: ["Tap **Try again** for a fresh copy.",
+                "If it repeats, use another network. Some replace downloads."], fix: .install)
+    static let request = Self(code: 45, title: "iOS didn’t give a signing request",
+        message: "iOS stopped before Encore could ask Apple to approve the files.",
+        steps: ["Keep your iPhone unlocked and tap **Try again**.",
+                "If it fails twice, restart your iPhone."], fix: .install)
+    static let apple = Self(code: 46, title: "Couldn’t reach Apple",
+        message: "Apple has to approve the control files, and its server didn’t answer.",
+        steps: ["Check that this Wi-Fi has internet access.",
+                "Turn off content filters and DNS blockers. They often block gs.apple.com.",
+                "Tap **Try again**."], fix: .install)
+    static let denied = Self(code: 47, title: "Apple didn’t approve these files",
+        message: "Apple’s server declined this version of the control files for this iPhone.",
+        steps: ["Connect this iPhone to Xcode once. It installs the version that fits.",
+                "Come back and tap **Try again**."], fix: .retry)
+    static let install = Self(code: 48, title: "iOS didn’t install the controls",
+        message: "Apple approved the files, but iOS didn’t confirm that they’re installed.",
+        steps: ["Tap **Try again**. Encore checks what’s installed first.",
+                "If it fails twice, restart your iPhone.",
+                "Still stuck? Connect this iPhone to Xcode once."])
     static let settling = Self(code: 49, title: "iOS is still getting ready",
         message: "The controls are installed. iOS hasn’t started them yet.",
         steps: ["Wait 30 seconds, then tap **Try again**.",
@@ -146,6 +187,10 @@ extension FlightFault {
         message: "iOS didn’t say whether the control files are there, so Encore changed nothing.",
         steps: ["Keep your iPhone unlocked and on Wi-Fi, then tap **Try again**.",
                 "If it fails twice, restart your iPhone."])
+    static let paused = Self(code: 52, title: "Installing stopped",
+        message: "Encore left the screen before it finished.",
+        steps: ["Tap **Try again** and keep Encore open."], fix: .install)
+    // 53 was "Connect to your Mac once", before Encore could install the files itself.
     // MARK: 60–69 Screen and input
     static let foreground = Self(code: 60, title: "iOS isn’t sharing screen state",
         message: "iOS didn’t say which app is in front. Only one device can ask at a time.",
@@ -155,21 +200,26 @@ extension FlightFault {
     static let panelOpen = Self(code: 61, title: "Come back to Encore",
         message: "A system panel stayed open, so setup stopped.",
         steps: ["Close the panel, stay in Encore and tap **Try again**."])
-    /// Encore doesn't fetch Apple's files itself. Xcode installs them when it prepares the phone.
-    static let missing = Self(code: 53, title: "Connect to your Mac once",
-        message: "Apple’s control files aren’t on this iPhone. A restart can remove them.",
-        steps: ["Plug your iPhone into your Mac and open **Xcode › Window › Devices and Simulators**.",
-                "Wait until Xcode has finished preparing it, then unplug.",
-                "Tap **Try again**."])
     static let calculator = Self(code: 63, title: "Calculator didn’t open",
         message: "iOS didn’t bring Calculator to the front, so Encore didn’t tap.",
         steps: ["Check that Calculator is installed.",
                 "Tap **Try again**."])
 
-    static let all: [Self] = [.localNetwork, .pairWiFi, .pairTimeout, .pairDeclined, .pairLocked, .pairSaved, .pairSetup,
+    static let missingControls = Self(code: 62, title: "Install Apple’s controls",
+        message: "Apple’s control files aren’t on this iPhone. A restart can remove them.",
+        steps: ["Tap **Install**. It takes a minute or two on Wi-Fi."])
+    static let noTouch = Self(code: 64, title: "No tap arrived",
+        message: "Encore connected, but iOS didn’t deliver its first tap, so it touched nothing else.",
+        steps: ["Tap **Try again**.", "If it happens twice, turn your loopback VPN off and on."])
+    static let screen = Self(code: 65, title: "Couldn’t see the screen",
+        message: "iOS didn’t give Encore a picture of the screen.",
+        steps: ["Unlock your iPhone and tap **Try again**."])
+
+    static let all: [Self] = [.missingControls, .noTouch, .screen, .localNetwork, .pairWiFi, .pairTimeout, .pairDeclined, .pairLocked, .pairSaved, .pairSetup,
         .vpnPermission, .vpnStart, .vpnLost, .vpnStop, .otherVPN,
         .cellular, .notFound, .occupied, .pairingRejected, .identity, .verification, .tunnel, .services, .locked, .internalProblem,
-        .developerMode, .settling, .existing, .inventory, .missing, .foreground, .panelOpen, .calculator]
+        .developerMode, .supportWiFi, .download, .storage, .integrity, .request, .apple, .denied, .install,
+        .settling, .existing, .inventory, .paused, .foreground, .panelOpen, .calculator]
 }
 
 /// What the search for the pairing service established, apart from any one try.

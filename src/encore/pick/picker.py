@@ -1,9 +1,9 @@
 """One round of Pick mode: from opening the panel to a request, a place number at a time.
 
 suggestions -> (group) -> ... -> "Do this?" -> the request runs
-     | None of these
+     | Neither
 which app -> what to do there
-     | None of these
+     | Neither
 letters -> what begins with them, or the letters as they are
 
 Nothing runs before "Do it". The picker only hands over a text; it can't click or type.
@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import itertools
+import random
 import time
 import uuid
 from dataclasses import dataclass, field, replace
@@ -20,10 +21,11 @@ from typing import Any, Awaitable, Callable, Sequence
 from ..elements import ElementSource, Scene, norm
 from .moments import just_before, likely, similar
 from .suggest import (LETTERS, PLACES, Candidate, Option, Past, arrange, ask_model, begins, combine, control_names, habits, letter_name,
-                      same_key, usable)
+                      pair, same_key, usable)
 
 NONE = PLACES + 1
-NONE_LABEL = "None of these"
+NONE_LABEL = "Neither"
+APPS = 3 * PLACES       # as many are offered before spelling
 _ids = itertools.count(1)  # never the same twice, not even in the next round
 LETTER_WAIT_S = 5.0  # spelling should keep moving
 
@@ -33,8 +35,9 @@ class Screen:
     kind: str                      # suggest, apps, letters, confirm
     title: str
     options: list[Option]
-    none: str = NONE_LABEL         # what the fourth place says; "" when it does nothing
-    left: list[Candidate] = field(default_factory=list)   # didn't fit; shown after "None of these"
+    none: str = NONE_LABEL         # what the last place says; "" when it does nothing
+    left: list[Candidate] = field(default_factory=list)   # didn't fit; shown after "Neither"
+    apps: list[str] = field(default_factory=list)         # the same for apps
     app: str = ""                  # suggestions for this app only
     letters: str = LETTERS         # those still to choose from
     id: int = 0
@@ -53,7 +56,8 @@ class Picker:
         self.closed = False
         self.picks = 0
         self.typed = ""
-        self._t0 = time.monotonic()
+        self._t0 = self._shown_at = time.monotonic()
+        self._sides = random.Random()        # which of two goes on top
         self._back: Screen | None = None     # where "Back" on the last screen leads
         self._first: Screen | None = None
         self._rejected: list[str] = []
@@ -73,7 +77,7 @@ class Picker:
     def open(self) -> None:
         self._start(self._opening())
 
-    def pick(self, place: int, screen: int) -> bool:
+    def pick(self, place: int, screen: int, by: str = "hand") -> bool:
         """Ignored unless it answers the screen that is showing, so a late or double pick can't hit the next one."""
         now = self.screen
         if self.closed or now is None or now.id != screen or (self._work is not None and not self._work.done()):
@@ -87,7 +91,8 @@ class Picker:
         else:
             return False
         self.picks += 1
-        self._log("pick", round=self.round, screen=now.id, place=place, label=chosen.label if chosen else now.none)
+        self._log("pick", round=self.round, screen=now.id, place=place, label=chosen.label if chosen else now.none, by=by,
+                  seconds=round(time.monotonic() - self._shown_at, 2))
         self._start(self._none(now) if chosen is None else self._chosen(now, chosen))
         return True
 
@@ -127,7 +132,7 @@ class Picker:
         if self.closed:
             return
         screen.id = next(_ids)
-        self.screen = screen
+        self.screen, self._shown_at = screen, time.monotonic()
         self._log("pick_screen", round=self.round, screen=screen.id, view=screen.kind, app=self.app,
                   shown=[[c.text for c in o.items] or [o.label] for o in screen.options],
                   # How likely each one was, and how much of that came from the past. Needed to compare other ways of choosing later.
@@ -186,9 +191,13 @@ class Picker:
             return await self._apps() if not app else self._letters()
         return self._lay_out(cands, app or self.app or "What next?", app)
 
-    def _lay_out(self, cands: list[Candidate], title: str, app: str = "") -> Screen:
+    def _lay_out(self, cands: list[Candidate], title: str, app: str = "", grouped: bool = False) -> Screen:
         total = sum(c.p for c in cands)
-        options, left = arrange([replace(c, p=c.p / total, habit=c.habit / total) if total else replace(c, p=1 / len(cands)) for c in cands])
+        even = [replace(c, p=c.p / total, habit=c.habit / total) if total else replace(c, p=1 / len(cands)) for c in cands]
+        # First the two likeliest themselves. After a "Neither", groups find the rest in fewer picks.
+        options, left = arrange(even) if grouped else pair(even)
+        # By chance, so that a liking for the top one isn't mistaken for a liking for what is there.
+        self._sides.shuffle(options)
         return Screen("suggest", title, options, left=left, app=app)
 
     async def _apps(self) -> Screen:
@@ -202,23 +211,29 @@ class Picker:
         names.sort(key=lambda n: norm(n) == norm(self.app))
         for n in names:
             self._pool.setdefault(same_key(f"Open {n}"), Candidate(f"Open {n}", "Open", 0.01))
-        names = names[:PLACES]
+        return self._app_pair(names[:APPS])
+
+    def _app_pair(self, names: list[str]) -> Screen:
         if not names:
             return self._letters()
-        for n in names:
+        for n in names[:PLACES]:
             self._prepare(app=n)
-        return Screen("apps", "In which app?", [Option(n) for n in names])
+        return Screen("apps", "In which app?", [Option(n) for n in names[:PLACES]], apps=names[PLACES:])
 
     def _letters(self, letters: str = LETTERS) -> Screen:
-        size = len(letters) // PLACES
-        parts = [letters[i:i + size] for i in range(0, len(letters), size)]
+        parts = self._parts(letters)
         def name(part: str) -> str:
             return letter_name(part) if len(part) == 1 else f"{letter_name(part[0])} to {letter_name(part[-1])}"
         none = "Back" if len(letters) < len(LETTERS) else "Delete last letter" if self.typed else "Start over"
-        if size == 1:
-            for part in parts:
+        for part in parts:
+            if len(part) == 1:
                 self._prepare(typed=self.typed + part)
         return Screen("letters", "Next letter" if self.typed else "How does it begin?", [Option(name(p)) for p in parts], none, letters=letters)
+
+    @staticmethod
+    def _parts(letters: str) -> list[str]:
+        size = -(-len(letters) // PLACES)
+        return [letters[i:i + size] for i in range(0, len(letters), size)]
 
     async def _matches(self) -> Screen:
         """What begins with the letters so far. The letters themselves are always one of the choices, so anything can be reached."""
@@ -256,10 +271,8 @@ class Picker:
                 model = [just_open, *model]
             return await self._show(await self._suggestions(model, (habit, share), option.label))
         if now.kind == "letters":
-            at = now.options.index(option)
-            size = len(now.letters) // PLACES
-            part = now.letters[at * size:(at + 1) * size]
-            if size > 1:
+            part = self._parts(now.letters)[now.options.index(option)]
+            if len(part) > 1:
                 return await self._show(self._letters(part))
             self.typed += part
             if self.typed.strip():
@@ -288,14 +301,14 @@ class Picker:
             assert self._first is not None
             return await self._show(self._first if self._first.kind == "suggest" else await self._apps())
         if now.kind == "apps":
-            return await self._show(self._letters())
+            return await self._show(self._app_pair(now.apps))
         shown = [c.text for o in now.options for c in o.items]
         if now.none != NONE_LABEL:  # "Keep spelling"
             self._not_spelled += shown
             return await self._show(self._letters())
         self._rejected += shown
         if now.left:
-            return await self._show(self._lay_out(now.left, now.title, now.app))
+            return await self._show(self._lay_out(now.left, now.title, now.app, grouped=True))
         if now.app:
             return await self._show(self._letters())
         await self._show(await self._apps())
