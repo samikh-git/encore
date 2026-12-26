@@ -42,3 +42,21 @@ func isMeant(_ answer: String) -> Bool {
           let found = try? JSONSerialization.jsonObject(with: Data(answer[from...to].utf8)) as? [String: Any] else { return false }
     return found["meant"] as? Bool == true
 }
+
+/// iOS can hand over pure silence instead of the microphone while another device shows this iPhone's screen. A quiet room is never
+/// that still for long, but the removal of echoes can be, so silence alone is no proof.
+struct Deafness {
+    private var still = 0, tries = 0
+    private(set) var deaf = false
+    /// Asked every two seconds. True when the microphone should start afresh: what took it is gone, but no sound comes yet. Three
+    /// times at most, since after that the room is simply quiet.
+    mutating func check(sound: Bool, captured: Bool) -> Bool {
+        still = sound ? 0 : still + 1
+        let was = deaf
+        deaf = captured && still >= 3
+        if sound || deaf { tries = 0 } else if was { tries = 3 }
+        guard tries > 0 else { return false }
+        tries -= 1
+        return true
+    }
+}

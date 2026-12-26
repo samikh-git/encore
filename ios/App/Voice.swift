@@ -29,35 +29,20 @@ import SwiftUI
     private var settled2 = "", loose2 = ""
     /// Up to where the sound has been heard, and up to where it has been acted on.
     private var heardTo = CMTime.zero, used = CMTime.zero
+    /// iOS gives silence instead of the microphone.
+    @Published private(set) var deaf = false
+    private var hearing = Deafness()
+    /// The kind of sound the microphone was set up for.
+    private var form: AVAudioFormat?
     let names = NameBook()
     /// On, or about to be: the sound belongs to the microphone.
     var active: Bool { reading != nil }
     #if DEBUG
-    /// Is it the iPhone that gives silence, or the removal of its own sound?
-    func compare() async {
-        let session = AVAudioSession.sharedInstance()
-        try? session.setCategory(.playAndRecord, mode: .default, options: [.mixWithOthers, .defaultToSpeaker, .allowBluetoothHFP])
-        try? session.setActive(true)
-        log("inputs \(session.currentRoute.inputs.map(\.portType.rawValue)) of \((session.availableInputs ?? []).map(\.portType.rawValue)), muted \(AVAudioApplication.shared.isInputMuted), allowed \(AVAudioApplication.shared.recordPermission == .granted), other sound \(session.isOtherAudioPlaying), asks for quiet \(session.secondaryAudioShouldBeSilencedHint)")
-        for clean in [false, true] {
-            let engine = AVAudioEngine(), input = engine.inputNode
-            try? input.setVoiceProcessingEnabled(clean)
-            let form = input.outputFormat(forBus: 0), tops = OSAllocatedUnfairLock(initialState: [Float](repeating: 0, count: 16))
-            input.installTap(onBus: 0, bufferSize: 2048, format: form) { @Sendable b, _ in
-                guard let d = b.floatChannelData else { return }
-                for c in 0..<min(16, Int(b.format.channelCount)) { var top = Float(0); for i in 0..<Int(b.frameLength) { top = max(top, abs(d[c][i])) }; tops.withLock { [top] in $0[c] = max($0[c], top) } }
-            }
-            do { try engine.start() } catch { log("no start: \(error)") }
-            try? await Task.sleep(for: .seconds(4))
-            log("echo removal \(clean), \(form.channelCount) channels at \(Int(form.sampleRate)), loudest \(tops.withLock { $0.prefix(Int(form.channelCount)).map { String(format: "%.6f", $0) } }), input muted \(clean && input.isVoiceProcessingInputMuted)")
-            input.removeTap(onBus: 0); engine.stop()
-        }
-    }
     var log: (String) -> Void = { _ in }
     /// How it is going, without a word of what was heard.
     var health: String {
         let (count, loudest) = Ear.meter.withLock { m in defer { m = (0, 0) }; return m }
-        return "\(state), engine \(engine.isRunning ? "runs" : "STOPPED"), \(count) sounds, loudest \(String(format: "%.5f", loudest)), speaking \(speaker.speaking), session \(AVAudioSession.sharedInstance().category.rawValue), words \(words.count)"
+        return "\(state), engine \(engine.isRunning ? "runs" : "STOPPED"), \(count) sounds, loudest \(String(format: "%.5f", loudest)), speaking \(speaker.speaking), session \(AVAudioSession.sharedInstance().category.rawValue), words \(words.count), deaf \(deaf)"
     }
     #endif
     private static let setting = "encore.listens"
@@ -77,7 +62,7 @@ import SwiftUI
         }
         // Headphones came or went.
         center.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.keepAlive() }
+            MainActor.assumeIsolated { if self?.engine.isRunning == false { self?.keepAlive() } }
         }
     }
 
@@ -135,9 +120,37 @@ import SwiftUI
         if assistant?.busy != true, let island { Task { await island.end("Stopped listening", loud: false) } }
         island = nil
     }
+    /// A microphone that hears keeps the live picture from starting. It steps aside for that moment, while Encore is in front.
+    private var aside = false
+    func stepAside() {
+        guard listening, !aside else { return }
+        aside = true
+        engine.stop()
+    }
+    func comeBack() {
+        guard aside else { return }
+        aside = false
+        hearing = Deafness()
+        if listening { keepAlive() }
+    }
     /// The microphone can stop without a word, when the sound is taken away or changes. Then everything starts afresh.
     private func keepAlive() {
-        guard listening, !engine.isRunning, let analyzer else { return }
+        guard !aside else { return }
+        let sound = Ear.sounded.withLock { s in defer { s = false }; return s }
+        let captured = UIApplication.shared.connectedScenes.contains { ($0 as? UIWindowScene)?.traitCollection.sceneCaptureState == .active }
+        let back = hearing.check(sound: sound, captured: captured)
+        if deaf != hearing.deaf { deaf = hearing.deaf }
+        guard listening, back || !engine.isRunning, let analyzer else { return }
+        // From another app iOS lets nobody start a microphone, so one that runs is never stopped there.
+        guard UIApplication.shared.applicationState == .active else { return }
+        if engine.inputNode.outputFormat(forBus: 0) == form {
+            engine.stop()
+            let ran: Bool = (try? engine.start()) != nil
+            #if DEBUG
+            log("microphone restarted: \(ran)")
+            #endif
+            if ran { return }
+        }
         self.analyzer = nil
         state = .preparing("Getting ready")
         Task { await analyzer.cancelAndFinishNow() }   // Ends the reading, which begins again.
@@ -154,6 +167,7 @@ import SwiftUI
         analyzer = nil
         (settled, loose, settled2, loose2, words) = ("", "", "", "", "")
         (heardTo, used) = (.zero, .zero)
+        (deaf, hearing, aside) = (false, Deafness(), false)
     }
 
     private struct Trouble: Error { let words: String }
@@ -196,9 +210,12 @@ import SwiftUI
         try await analyzer.setContext(context)
         try await analyzer.prepareToAnalyze(in: to)
         try Task.checkCancellation()
+        // Headphones may have come or gone meanwhile. Then it starts over with the new kind of sound, where going on would crash.
+        guard input.outputFormat(forBus: 0) == from else { throw CancellationError() }
         input.installTap(onBus: 0, bufferSize: 2048, format: from) { @Sendable buffer, _ in if let next = ear.take(buffer) { feed.yield(AnalyzerInput(buffer: next)) } }
         self.analyzer = analyzer
         self.feed = feed
+        form = from
         engine.prepare()
         try engine.start()
         try await analyzer.start(inputSequence: stream)
@@ -294,6 +311,8 @@ import SwiftUI
 
 /// Turns the microphone's sound into what the speech reader wants. Used only on the microphone's own thread.
 private final class Ear: @unchecked Sendable {
+    /// Whether anything but pure silence has come since it was last asked.
+    static let sounded = OSAllocatedUnfairLock(initialState: false)
     #if DEBUG
     static let meter = OSAllocatedUnfairLock(initialState: (0, Float(0)))
     #endif
@@ -309,9 +328,10 @@ private final class Ear: @unchecked Sendable {
               let out = AVAudioPCMBuffer(pcmFormat: to, frameCapacity: AVAudioFrameCount(Double(sound.frameLength) * to.sampleRate / from.sampleRate) + 32) else { return nil }
         one.frameLength = sound.frameLength
         target[0].update(from: source[0], count: Int(sound.frameLength))
-        #if DEBUG
         var top = Float(0)
         for i in 0..<Int(sound.frameLength) { top = max(top, abs(source[0][i])) }
+        if top > 0 { Self.sounded.withLock { $0 = true } }
+        #if DEBUG
         Self.meter.withLock { [top] m in m = (m.0 + 1, max(m.1, top)) }
         #endif
         var given = false, problem: NSError?

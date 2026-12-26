@@ -1,8 +1,8 @@
 # Encore for iPhone: plan for the VPN version
 
 Status: steps 1 to 3 done. Step 4 (Encore's own VPN) waits; Clash Mi is used meanwhile. Steps 5 to 10 are
-built in part or in full, and none has fully passed its "Done when" test yet. Written 25 December 2026, updated
-26 December.
+built in part or in full, and none has fully passed its "Done when" test yet. Step 11 (change your mind in the middle) is planned,
+not started. Written 25 December 2026, updated 26 December.
 
 **Goal:** Encore runs on the iPhone alone. You ask for something, it sees the screen, taps and types
 in other apps, and gets faster at things it has done before.
@@ -203,6 +203,105 @@ memory, settings. Setup is done with buttons, never Terminal.
 The screens are built in this design.
 
 **Done when:** a fresh install can be set up without reading instructions elsewhere. Not tested.
+
+## Step 11. Change your mind in the middle
+
+Planned on 26 December 2026, not started.
+
+**Goal:** while Encore works, you can stop it, correct it, add something or ask for something else. It reacts at
+once and goes on from where it is, without starting over.
+
+| You say or type | Encore |
+|---|---|
+| "Stop" | Stops. What is open stays open |
+| "No, to Anna, not Mom" | Keeps what still fits, puts the rest right, goes on |
+| "And turn on Wi-Fi too" | Does both |
+| "Forget that, play some jazz" | Drops the first request and starts the new one from the current screen |
+
+### What is there now
+
+`Assistant.add()` already passes your words to the AI as a correction. What is missing:
+
+- **You can hardly reach it.** Encore can't hear you while it watches the live picture, because iOS allows only one
+  of the two. The working screen has no text field, only Stop.
+- **It reacts late.** New words are noticed only when the AI's next line arrives, not while Encore waits, looks for a
+  word on screen or types.
+- **A message can still go out.** During the 3 seconds of "About to send", only Stop is checked. "No, to Anna"
+  doesn't hold the message back.
+- **The safety check can miss the change.** It gets only the first 600 characters of the request, with changes at
+  the end. Nothing tells it that a newer wish cancels an older one, so the old request still counts as permission.
+- **Words can get lost** when you say them just as a task ends.
+
+### 11.1 React at once, and safely
+
+- Run each round (the AI's answer and its steps) as a job of its own. A change ends that job, not the whole task, so the
+  connection and everything done so far stay.
+- A touch already under way finishes. Nothing after it starts. Text that is half typed is reported as half typed.
+- A change closes an open "Needs your OK" and cancels a message that is about to be sent. An old yes never counts
+  for the changed request.
+- Then look at the screen afresh, and give the AI three things: what was done, your new words, the new picture.
+  Repeat counters and the limit of 40 steps start again.
+- Keep the first request and the changes apart, in a new `Brain/Wish.swift` that can be tested without a phone. The AI
+  and the safety check both get them in order, with the rule that the newest wins. The newest is never cut off.
+- What can be undone, Encore puts right if the change needs it. If something was already sent, it says so.
+
+**Done when:** new checks in `Tests/run.sh` fail on the old code and pass on the new: a change to another person takes away
+the permission for the first, a long request keeps its newest change, and half-typed text is reported. On the iPhone,
+a change during "About to send" sends nothing, using a made-up button and no real message.
+
+### 11.2 Tap the island, then say or type it
+
+Tapping the Dynamic Island opens Encore, and opening Encore already pauses the task. Build on that:
+
+- Pause immediately, not only after the current steps.
+- The paused screen shows your request, a field "What should change?", and **Continue** and **Stop**. Typing
+  something turns Continue into **Change**.
+- With Talk on, Encore ends the live picture and listens there. Speaking is enough, without a button. Then it
+  brings the live picture back and returns to the app it was in.
+- Encore sometimes comes to the front by itself, for a question. That must not count as you opening it.
+
+This needs no new button in the island and works with Talk off as well.
+
+**Done when:** in 10 of 10 runs on the iPhone, a typed change is followed after a pause, and in 5 of 5 a spoken one.
+
+### 11.3 Say it without touching the phone
+
+This is the part closest to Skydive, and the uncertain one. To hear you in another app, Encore has to work from
+single screenshots instead of the live picture, which is slower. By how much isn't known: the 27.3 and 13.5 seconds
+measured earlier include other improvements too.
+
+1. Measure the same three tasks with and without the live picture (`ENCORE_STILL`), three times each, with
+   the iPhone cool. Check that the microphone really hears during all of it.
+2. Then decide. Suggestion: if it adds less than about a quarter to the time, use screenshots whenever Talk is on.
+   If it adds more, make it a setting, "Listen while working", off at first.
+3. During a task everything heard now counts as yours, also people nearby or a video. Give it the same AI check as
+   between tasks (about 0.45 s), and tell that check what Encore is doing. "Stop" skips the check.
+4. While you speak and while that check runs, harmless steps go on, but nothing is sent, deleted or paid.
+
+**Done when:** from another app, "no, the other one" is followed in 9 of 10 tries, talk between other people changes nothing
+in 10 of 10, and step 8's test (start, correct and stop by voice) passes.
+
+### 11.4 Just after the end
+
+- Words that arrive while a task is ending are kept and followed.
+- For 2 minutes after a task, the next request also gets what was just asked and done, so "make it 7 instead"
+  works. A request about something else ignores it. Permission is not carried over: sending again has to be asked for again.
+
+**Done when:** a follow-up works in 5 of 5 tries, and an unrelated request isn't affected in 5 of 5.
+
+### Testing
+
+- New switch `ENCORE_CHANGE`: gives a change at a set time in a scripted or real task, so timing can be repeated
+  without a voice. Try it while the AI thinks, while typing, during a wait, at a question and during "About to send".
+- Log the time from the change until the last touch ends, and until the next step starts. Aim: nothing new starts
+  after the change, and the next step comes after one AI answer.
+- Let every run end by itself, and leave time between them.
+
+### Not part of this
+
+- Noticing that you touch the screen yourself. Encore sees only that the app or the picture changed. Open Encore
+  to pause it.
+- Two tasks at the same time. A new wish joins the running task or replaces it.
 
 ## Known limits
 

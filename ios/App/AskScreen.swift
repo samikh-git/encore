@@ -130,17 +130,17 @@ struct AskScreen: View {
     private var copyDetails: some View { quiet("Copy details") { UIPasteboard.general.string = assistant.details } }
     /// What Encore hears, as it is said.
     @ViewBuilder private var hearing: some View {
-        if voice.listening { Text(voice.words.isEmpty ? "Listening. Say “stop” or add something." : voice.words).font(.small).foregroundStyle(voice.words.isEmpty ? Ink.quiet : Ink.text).frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 8) }
+        if voice.listening { Text(!voice.words.isEmpty ? voice.words : assistant.watching ? "Can’t hear you while it works" : "Listening").font(.small).foregroundStyle(voice.words.isEmpty ? Ink.quiet : Ink.text).frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 8) }
     }
     @ViewBuilder private var ask: some View {
         switch voice.state {
         case .on:
             VStack(alignment: .leading, spacing: 8) {
-                Text(voice.words.isEmpty ? "Listening" : voice.words).font(.lead).padding(.vertical, 14)
+                Text(voice.deaf ? "Can’t hear you" : voice.words.isEmpty ? "Listening" : voice.words).font(.lead).padding(.vertical, 14)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .overlay(alignment: .top) { Rectangle().fill(Ink.red).frame(height: 2) }
                     .overlay(alignment: .bottom) { Rule() }
-                Text("Stays on in other apps too. Say “stop” to stop a task.").font(.small).foregroundStyle(Ink.quiet).frame(minHeight: 32)
+                Text(voice.deaf ? "iOS has silenced the microphone while something captures the screen. Stop any recording or sharing. If that doesn’t help, restart the iPhone." : "Stays on in other apps too, but can’t hear you during a task.").font(.small).foregroundStyle(Ink.quiet).frame(minHeight: 32)
                 Button("Turn off") { voice.end() }.buttonStyle(MainButton())
             }
         case .preparing(let what):

@@ -3274,6 +3274,34 @@ pub unsafe extern "C" fn sky_watch_close(reader:*mut SkyWatch){
     if !reader.is_null(){unsafe{drop(Box::from_raw(reader))}}
 }
 
+/// Encore: ends the screen stream now instead of after STREAM_IDLE, because iOS silences the microphone while one runs. Without a
+/// stream of its own it ends what an earlier run left on the device. True once the device has answered. Not while a watch reads.
+/// # Safety
+/// device must be open during this call.
+#[no_mangle]
+pub unsafe extern "C" fn sky_stream_end(device: *const RRDevice) -> bool {
+    let Some(d) = (unsafe {device.as_ref()}) else {return false};
+    with_room(|| {
+        let mut link = d.link.lock().unwrap_or_else(|e| e.into_inner());
+        if link.watched {return Err("watched".into())}
+        let link = &mut *link;
+        let own = link.stream.take();
+        let ended = d.runtime.block_on(async {
+            tokio::time::timeout(STOP_WAIT, async {
+                match own {
+                    Some(mut stream) => stream.display.stop_media_stream().await.is_ok(),
+                    None => match DisplayServiceClient::connect_rsd(&mut link.handle, &mut link.handshake).await {
+                        Ok(mut display) => display.stop_media_stream().await.is_ok(),
+                        Err(_) => false,
+                    },
+                }
+            }).await.unwrap_or(false)
+        });
+        link.stream_stopped = Some(Instant::now());
+        Ok(ended)
+    }).unwrap_or(false)
+}
+
 // Encore: the phone-side additions from Mobile Dive.
 #[path = "Names.rs"]
 mod flight_names;

@@ -43,6 +43,8 @@ import UIKit
         opening.cancel()
         connector?.driver.stop()
     }
+    /// Nothing is left open that could stay behind if iOS or the owner closes Encore. The connection itself stays.
+    func lookAway() async { await connector?.driver.lookAway() }
     func close() async {
         cancel()
         _ = try? await opening?.value
@@ -83,6 +85,7 @@ import UIKit
             if !named { named = await next.driver.loadNames() }
             guard named else { throw FlightFault.services }
             try await prove(next.driver, path)
+            await next.driver.rest()   // A picture left over from last time.
             return next.driver
         } catch {
             path.mark("stopped", note: FlightFault.from(error).label)
@@ -98,9 +101,14 @@ import UIKit
         guard let target, let point = target.centre else { throw FlightFault.panelOpen }
         // The first question opens its own channel, which can take iOS longer than the usual limit.
         let asked = ContinuousClock.now
-        let first = await driver.front(budget: 5000)
+        var first = await driver.front(budget: 3000)
+        if first == nil {
+            // Usually an Encore that was cut off earlier still holds it. That used to need a restart of the iPhone.
+            let ended = await driver.unjam()
+            path.mark("unjam", note: "\(driver.frontProblem ?? "nothing"), ended \(ended)")
+            if ended { first = await driver.front(budget: 5000) }
+        }
         path.mark("front", note: "\(first == nil ? driver.frontProblem ?? "nothing" : "answered") \(Int((.now - asked) / .milliseconds(1))) ms")
-        // Asking again would only leave more half-open channels behind.
         guard first != nil else { throw FlightFault.foreground }
         var landed = false
         target.felt = { landed = true }

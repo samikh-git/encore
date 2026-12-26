@@ -84,6 +84,25 @@ pub extern "C" fn flight_context_new()->*mut FlightContext {Box::into_raw(Box::n
 pub unsafe extern "C" fn flight_context_free(ctx:*mut FlightContext){
     if !ctx.is_null(){drop(unsafe{Box::from_raw(ctx)});}
 }
+/// Says goodbye to iOS's service, which serves one client at a time and otherwise goes on waiting for this one: then nobody is told
+/// what is in front until the iPhone restarts. The next read opens it again. True when nothing is left open.
+/// # Safety
+/// Both handles are live and for the same connection. Not during a read.
+#[no_mangle]
+pub unsafe extern "C" fn flight_context_rest(ctx:*mut FlightContext,dev:*mut RRDevice)->bool {
+    let (Some(ctx),Some(device))=(unsafe{ctx.as_ref()},unsafe{dev.as_ref()}) else{return false};
+    with_room(|| {
+        let mut state=ctx.0.lock().unwrap_or_else(|e|e.into_inner());
+        let Some(ax)=state.ax.take() else {return Ok(true)};
+        device.runtime.block_on(async {
+            ax.close_within(Duration::from_millis(500)).await;
+            drop(ax);
+            // The end of the connection is sent by another task, which needs the tunnel for a moment more.
+            tokio::time::sleep(Duration::from_millis(150)).await;
+        });
+        Ok(true)
+    }).unwrap_or(false)
+}
 /// # Safety
 /// Both handles are live and for the same connection. One read at a time.
 /// Inputs may run on another thread meanwhile.

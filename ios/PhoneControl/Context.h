@@ -13,6 +13,10 @@ typedef struct RRDevice RRDevice;
 // Only process identity is returned, never screen contents.
 FlightContext *flight_context_new(void);
 void flight_context_free(FlightContext *);
+/// Says goodbye to iOS's service. The next read opens it again.
+bool flight_context_rest(FlightContext *, RRDevice *);
+/// Ends that service when it answers nobody any more. iOS starts it again.
+bool flight_context_unjam(RRDevice *);
 char *flight_context_read(FlightContext *, RRDevice *, uint32_t timeout_ms);
 
 // Which of the phone's own screens is lit, its size and how it is turned. Safe

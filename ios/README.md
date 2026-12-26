@@ -14,6 +14,9 @@ writes while the next one is still coming. It runs on the phone alone, with your
   anything else you say during a task is added to it, as a correction or addition.
 - **Names:** in Settings › Names, type names that speech should get right, and optionally turn on Use contacts.
   Your contacts stay on the phone. Only names that sound like something you said go to the AI.
+- **Talking during a task:** iOS allows the microphone or the live picture, not both. Encore can't hear you while it works, so use the
+  Stop button. It listens again at a question and at the end, for which it comes to the front for a moment. A task you start by voice
+  from another app keeps the microphone and looks at single pictures, which is slower.
 - **Talk back:** off unless you turn it on in Settings › Talk back. It reads only questions, answers and
   problems, shortened, and says when a task is done if you turn that on too. It speaks only while you are talking with
   Encore. Choose a voice on the iPhone, or any speech model at OpenRouter with its voice, speed and style.

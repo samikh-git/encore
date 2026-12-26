@@ -36,10 +36,16 @@ import SwiftUI
             }
             #endif
             .onChange(of: scene) { _, now in
-                if now == .background { test.leftScreen() }
+                if now == .background { test.leftScreen(); if !assistant.busy { Task { await assistant.link.lookAway() } } }
                 if now == .active { warm(); if !testing { voice.resume() } }
             }
             .onChange(of: page) { warm() }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.willTerminateNotification)) { _ in
+                // iOS waits a few seconds at most for this.
+                let done = DispatchSemaphore(value: 0), driver = assistant.link.ready
+                Task.detached { await driver?.close(); done.signal() }
+                _ = done.wait(timeout: .now() + 2)
+            }
         }
     }
     private var testing: Bool {
@@ -50,7 +56,12 @@ import SwiftUI
         #endif
     }
     /// Connects while the request is still being typed.
-    private func warm() { if page == .ask, !assistant.busy { assistant.link.warm() } }
+    private func warm() {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["ENCORE_EAR"] != nil { return }   // The microphone is measured before anything connects.
+        #endif
+        if page == .ask, !assistant.busy { assistant.link.warm() }
+    }
 
     /// Pairing, installing and the tap test share one screen, which opens its own connection.
     private func setUp(_ install: Bool) {

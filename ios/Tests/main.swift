@@ -131,6 +131,12 @@ check("nonsense asks", ["", "{}", "harmless", #"{"effect":"fine"}"#, #"{"effect"
 let sent = OpenRouter(key: "k", privately: true).body([Turn(role: .user, text: "hi", picture: Data([1]))], tokens: 5, extra: [:])
 let host = sent["provider"] as? [String: Any]
 check("private providers", host?["data_collection"] as? String == "deny" && host?["zdr"] as? Bool == true && sent["key"] == nil)
+func routing(_ model: String) -> (limited: Bool, tier: String?) {
+    let body = OpenRouter(key: "k", model: model).body([], tokens: 5, extra: [:])
+    return ((body["provider"] as? [String: Any])?["max_price"] != nil, body["service_tier"] as? String)
+}
+check("usual model has a price limit", routing(OpenRouter.usualModel) == (true, nil))
+check("a chosen model has none", routing("openai/gpt-6.1-terra") == (false, "default"))
 check("picture sent", ((sent["messages"] as? [[String: Any]])?.first?["content"] as? [Any])?.count == 2)
 check("reply read", OpenRouter.text(Data(#"{"choices":[{"message":{"content":"home"}}]}"#.utf8)) == "home" && OpenRouter.text(Data("{}".utf8)) == nil)
 
@@ -235,6 +241,19 @@ check("a voice's sample is kept", {
     Recording(rate: 24_000, channels: 1, sound: Data()).save("empty", in: place)
     let others = [Recording.name("Hi", model: "a/b", voice: "y", speed: nil, style: ""), Recording.name("Hi", model: "a/b", voice: "x", speed: 1.2, style: ""), Recording.name("Hi", model: "a/b", voice: "x", speed: nil, style: "calm"), Recording.name("Ho", model: "a/b", voice: "x", speed: nil, style: "")]
     return Recording.read(name, in: place) == made && Recording.read("empty", in: place) == nil && Set(others + [name]).count == 5 && Recording.name("Hi", model: "a/b", voice: "x", speed: 1, style: "") == name
+}())
+
+check("a silenced microphone is noticed", {
+    var ear = Deafness(), quietRoom = Deafness()
+    let start = (0..<2).map { _ in ear.check(sound: false, captured: true) } == [false, false] && !ear.deaf && !ear.check(sound: false, captured: true) && ear.deaf
+    let back = (0..<5).map { _ in ear.check(sound: false, captured: false) } == [true, true, true, false, false] && !ear.deaf
+    var heard = Deafness()
+    for _ in 0..<5 { _ = heard.check(sound: false, captured: true) }
+    if heard.check(sound: true, captured: false) || heard.check(sound: false, captured: false) { return false }
+    for _ in 0..<20 { if quietRoom.check(sound: false, captured: false) { return false } }
+    var talking = Deafness()
+    for _ in 0..<9 { _ = talking.check(sound: true, captured: true) }
+    return start && back && !quietRoom.deaf && !talking.deaf
 }())
 
 print(failures == 0 ? "All checks passed" : "\(failures) failed")

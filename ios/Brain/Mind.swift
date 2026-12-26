@@ -37,7 +37,7 @@ struct MindProblem: Error, Equatable {
     }
 }
 
-/// The owner's own OpenRouter account. Same model and price limit as on the Mac.
+/// The owner's own OpenRouter account. Same usual model and price limit as on the Mac.
 struct OpenRouter: Mind {
     static let usualModel = "deepseek/deepseek-v4.1-flash-1214"
     static let vault = Vault(service: "encore.phone.openrouter")
@@ -75,7 +75,11 @@ struct OpenRouter: Mind {
     }
 
     func body(_ turns: [Turn], tokens: Int, extra: [String: Any]) -> [String: Any] {
-        var host: [String: Any] = ["sort": "latency", "max_price": ["prompt": 0.25, "completion": 1.0]]
+        // The price limit, in $ per million tokens, keeps the usual model off its expensive hosts. A model the owner chose costs what it
+        // costs: a limit would only make it look missing. `default` keeps it off the dearer fast lane.
+        let usual = model == Self.usualModel
+        var host: [String: Any] = ["sort": "latency"]
+        if usual { host["max_price"] = ["prompt": 0.25, "completion": 1.0] }
         if privately { host["data_collection"] = "deny"; host["zdr"] = true }
         let messages: [[String: Any]] = turns.map { turn in
             guard let picture = turn.picture else { return ["role": turn.role.rawValue, "content": turn.whole] }
@@ -84,7 +88,7 @@ struct OpenRouter: Mind {
                 ["type": "image_url", "image_url": ["url": "data:image/jpeg;base64," + picture.base64EncodedString()]]]]
         }
         return ["model": model, "messages": messages, "max_tokens": tokens, "temperature": 0.1, "provider": host]
-            .merging(extra) { _, new in new }
+            .merging(usual ? [:] : ["service_tier": "default"]) { _, new in new }.merging(extra) { _, new in new }
     }
 
     private func request(_ turns: [Turn], tokens: Int, extra: [String: Any], wait: TimeInterval) throws -> URLRequest {

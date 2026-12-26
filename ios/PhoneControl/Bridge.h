@@ -24,3 +24,4 @@ void rr_bytes_free(uint8_t *, size_t);
 SkyWatch *sky_watch_open(const RRDevice *);
 int32_t sky_watch_read(SkyWatch *, void *, bool (*)(void *, const uint8_t *, size_t, uint32_t));
 void sky_watch_close(SkyWatch *);
+bool sky_stream_end(const RRDevice *);

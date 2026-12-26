@@ -110,11 +110,27 @@ final class FlightDriver: @unchecked Sendable {
     func watch() async -> LiveScreen? {
         await run(on: hands) { [self] in
             guard !stopped, let device else { return nil }
-            if live == nil { live = LiveScreen(); live?.start(device) }
+            if live == nil { Self.left = true; live = LiveScreen(); live?.start(device) }
             return live
         }
     }
-    func rest() async { await run(on: hands) { [self] in live?.stop(); live = nil } }
+    /// Ends the picture at once: iOS silences the microphone for as long as it runs. One that an earlier Encore left behind, because it
+    /// was closed or crashed in the middle, ends too.
+    @discardableResult func rest() async -> Bool {
+        await run(on: hands) { [self] in
+            live?.stop()
+            live = nil
+            guard Self.left, let device else { return true }
+            guard sky_stream_end(device) else { return false }
+            Self.left = false
+            return true
+        }
+    }
+    /// Remembered across launches: a picture was started and not yet ended.
+    private static var left: Bool {
+        get { UserDefaults.standard.bool(forKey: "encore.pictureRuns") }
+        set { UserDefaults.standard.set(newValue, forKey: "encore.pictureRuns") }
+    }
 
     func close() async {
         stop()
@@ -123,6 +139,7 @@ final class FlightDriver: @unchecked Sendable {
             if let names { flight_names_free(names); self.names = nil }
         }
         await run(on: eyes) { [self] in
+            if let context, let device { _ = flight_context_rest(context, device) }
             if let context { flight_context_free(context); self.context = nil }
         }
         await run(on: hands) { [self] in
@@ -165,6 +182,13 @@ final class FlightDriver: @unchecked Sendable {
         }
     }
 
+    /// Lets go of iOS's service that says what is in front. Left open by an app that is closed, it answers nobody until a restart.
+    func lookAway() async { await run(on: eyes) { [self] in if let context, let device { _ = flight_context_rest(context, device) } } }
+    /// Ends that service when it answers nobody any more. iOS starts a new one for the next question.
+    func unjam() async -> Bool {
+        await lookAway()
+        return await run(on: eyes) { [self] in guard !stopped, let device else { return false }; return flight_context_unjam(device) }
+    }
     private struct Front: Decodable { let ok: Bool; var pid: Int32?; var reason: String? }
     /// Why iOS last didn't say what is in front. A fixed word, for the log.
     private(set) var frontProblem: String?

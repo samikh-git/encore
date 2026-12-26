@@ -102,6 +102,27 @@ fn program(device: &RRDevice, pid: u32) -> Option<String> {
     })
 }
 
+/// Only Apple's own service, by its exact place.
+fn screen_state_service(path: &str) -> bool {
+    path.strip_prefix("/private").unwrap_or(path)=="/System/Library/PrivateFrameworks/AccessibilityAudit.framework/Support/axauditd"
+}
+/// iOS's service that says what is in front serves one client at a time. When Encore is cut off without a goodbye, it can wait for that
+/// client for good and answers nobody. This ends it, and iOS starts a new one for the next question. A polite signal isn't enough.
+/// # Safety
+/// The device is live.
+#[no_mangle]
+pub unsafe extern "C" fn flight_context_unjam(dev:*mut RRDevice)->bool {
+    let Some(device)=(unsafe{dev.as_ref()}) else {return false};
+    ask(device,3000,|mut handle,mut handshake| async move {
+        let mut apps=AppServiceClient::connect_rsd(&mut handle,&mut handshake).await.ok()?;
+        let all=apps.list_processes().await.ok()?;
+        let service=all.into_iter().find(|p|p.executable_url.as_ref().and_then(|u|file_path(&u.relative)).is_some_and(|path|screen_state_service(&path)))?;
+        apps.send_signal(service.pid,9).await.ok()?;
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        Some(())
+    }).is_some()
+}
+
 #[no_mangle]
 pub extern "C" fn flight_names_new()->*mut FlightNames {Box::into_raw(Box::new(FlightNames(Mutex::new(None))))}
 /// # Safety
@@ -168,5 +189,15 @@ pub unsafe extern "C" fn flight_bring_back(names:*mut FlightNames, device:*mut R
         Some(Place::Home) => unsafe{rr_device_button(device,c"home".as_ptr())},
         Some(Place::App(id)) => CString::new(id).map_or(std::ptr::null_mut(),|id|unsafe{rr_device_activate(device,id.as_ptr())}),
         None => std::ptr::null_mut(),
+    }
+}
+
+#[cfg(test)]
+mod service_tests {
+    use super::*;
+    #[test]
+    fn only_the_screen_state_service_is_ended() {
+        assert!(screen_state_service("/System/Library/PrivateFrameworks/AccessibilityAudit.framework/Support/axauditd"));
+        for no in ["", "axauditd", "/usr/libexec/axauditd", "/var/x/System/Library/PrivateFrameworks/AccessibilityAudit.framework/Support/axauditd", "/System/Library/CoreServices/SpringBoard.app/SpringBoard"] {assert!(!screen_state_service(no))}
     }
 }

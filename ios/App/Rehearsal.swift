@@ -161,7 +161,23 @@ import UIKit
             voice.speaker.log = log
             voice.speaker.silent = true
             func watch(_ what: String, _ seconds: Int) async { for _ in 0..<seconds { try? await Task.sleep(for: .seconds(1)); log("\(what): \(voice.health)") } }
-            await voice.compare()
+            // A whole task with a question, answered after a while: can the owner be heard before, at the question and afterwards?
+            if environment["ENCORE_EAR"] == "task" {
+                voice.begin()
+                await watch("before", 4)
+                assistant.start("Rehearsal", mind: Script("open_app \"Calculator\"\nwait 3\nask \"Which one?\"\nwait 3\ndone \"Fine\"", opinion: #"{"effect":"harmless"}"#))
+                var asked = 0
+                for _ in 0..<40 where assistant.busy {
+                    try? await Task.sleep(for: .seconds(1))
+                    if case .asking(let q) = assistant.phase { asked += 1; log("question: \(voice.health)"); if asked == 9 { assistant.reply("the first", to: q.id) } }
+                    else { log("working, watching \(assistant.watching): \(voice.health)") }
+                }
+                await watch("after", 9)
+                voice.end()
+                await assistant.link.close()   // Cut off too often, iOS stops telling which app is in front until it is restarted.
+                if before { voice.begin() }
+                log("over"); return
+            }
             voice.begin()
             await watch("listening", 4)
             voice.speaker.sample { voice.active }

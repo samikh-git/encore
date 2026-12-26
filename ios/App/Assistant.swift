@@ -33,7 +33,9 @@ import UIKit
     private var reason: String?
     private var pending: (id: Int, reply: CheckedContinuation<String?, Never>)?
     private var asked = 0
-    private var live: LiveScreen?
+    private var live: LiveScreen? { didSet { if watching != (live != nil) { watching = live != nil } } }
+    /// iOS gives the microphone only silence while Encore watches the screen.
+    @Published private(set) var watching = false
     /// The app the last picture showed.
     private var shown: Int32?
     /// What the owner added while Encore works.
@@ -81,6 +83,11 @@ import UIKit
             catch let problem as MindProblem { ending = .problem(problem) }
             catch { ending = .fault(FlightFault.from(error)) }
             if Task.isCancelled { ending = .stopped(reason) }
+            live = nil
+            if let driver = link.ready {
+                await driver.rest()   // First of all: until then Encore can't hear the owner.
+                await hearAgain(driver, stay: ending.hasToBeRead && voice?.speaks != true)
+            }
             phase = .over(ending)
             note("over \(ending)")
             let talking = voice?.listening == true
@@ -96,8 +103,6 @@ import UIKit
                 await island.end("See Encore", loud: false)
                 if away, let driver = link.ready, let me = Bundle.main.bundleIdentifier { _ = await driver.activate(me) }
             }
-            live = nil
-            if let driver = link.ready { Task { await driver.rest() } }   // Stopping the video takes up to a second.
             story.end(ending.record)
             keepFailure(ending)
             learner.keep(story, mind)
@@ -185,9 +190,9 @@ import UIKit
         let driver = try await link.driver()
         try Task.checkCancellation()
         #if DEBUG
-        if ProcessInfo.processInfo.environment["ENCORE_STILL"] == nil { live = await driver.watch() }
+        if ProcessInfo.processInfo.environment["ENCORE_STILL"] == nil { live = await picture(driver) }
         #else
-        live = await driver.watch()
+        live = await picture(driver)
         #endif
         note("connected, heat \(ProcessInfo.processInfo.thermalState.rawValue) of 3, saving power \(ProcessInfo.processInfo.isLowPowerModeEnabled)")
         #if DEBUG
@@ -319,10 +324,46 @@ import UIKit
         if let before { try await settle(before, since: acted) }
         return row
     }
+    /// The picture has silenced the microphone. It stays so until the microphone starts again, which iOS allows only in front.
+    private var hushed = false
+    private func hearAgain(_ driver: FlightDriver, stay: Bool) async {
+        guard hushed, let voice, voice.active else { hushed = false; return }
+        hushed = false
+        var before: Int32?
+        if UIApplication.shared.applicationState != .active {
+            before = await driver.front()
+            await front(driver)
+            let began = ContinuousClock.now
+            while UIApplication.shared.applicationState != .active, .now - began < .seconds(2) { try? await Task.sleep(for: .milliseconds(20)) }
+        }
+        voice.stepAside()
+        voice.comeBack()
+        if !stay, let before, before != ProcessInfo.processInfo.processIdentifier { _ = await driver.bringBack(before) }
+    }
+    /// The live picture. iOS refuses it while the microphone hears something, but lets a silenced microphone run on beside it. So the
+    /// picture comes first and the microphone second, and both while Encore is in front: from another app no microphone can be started.
+    /// There a talking owner stays heard, and Encore looks at single pictures.
+    private func picture(_ driver: FlightDriver) async -> LiveScreen? {
+        guard let voice, voice.active else { return await driver.watch() }
+        guard UIApplication.shared.applicationState == .active else { return nil }
+        voice.stepAside()
+        let live = await driver.watch(), began = ContinuousClock.now
+        while live?.frame == nil, .now - began < .seconds(3), !Task.isCancelled { try? await Task.sleep(for: .milliseconds(30)) }
+        voice.comeBack()
+        hushed = true
+        note("picture before microphone: \(live?.frame != nil) after \(ms(since: began)) ms")
+        guard live?.frame != nil else { await driver.rest(); return nil }
+        return live
+    }
     private func question(_ words: String, _ look: Look?, _ row: Row, _ driver: FlightDriver) async throws -> Row {
         var row = row
-        if voice?.speaks == true { voice?.say(words) } else if away { await front(driver) }
-        guard let answer = try await ask(.reply, words, within: 180) else { row.ending = .stopped("No answer came, so Encore stopped."); return row }
+        // Someone who talks with Encore has to be heard now, so it looks away until the answer has come.
+        let looked = live != nil && voice?.active == true
+        if looked { live = nil; await driver.rest(); await hearAgain(driver, stay: true) }
+        if voice?.speaks == true { voice?.say(words) } else if away, UIApplication.shared.applicationState != .active { await front(driver) }
+        let reply = try await ask(.reply, words, within: 180)
+        if looked, reply != nil { live = await picture(driver) }
+        guard let answer = reply else { row.ending = .stopped("No answer came, so Encore stopped."); return row }
         row.result = "The owner answered: \(answer)"
         story.lines.append("USER: \(answer)")
         if let look, away, UIApplication.shared.applicationState == .active { _ = await driver.bringBack(look.process) }
