@@ -1,0 +1,47 @@
+---
+// The repeat sign, Encore's mark, as tall as the window. The bars run off the top and bottom.
+// Widths follow SwissStyle.swift: thick 27, thin 10, gaps 13, dots 21.
+---
+
+<div class="sign" aria-hidden="true"><i class="thick"></i><i class="thin"></i><i class="dots"></i></div>
+
+<style>
+	.sign {
+		--unit: min(1svh, 0.55vw);
+		position: absolute;
+		inset: 0 auto 0 0;
+		display: flex;
+		gap: calc(var(--unit) * 13);
+	}
+
+	.thick,
+	.thin {
+		width: calc(var(--unit) * 27);
+		background: var(--text);
+	}
+
+	.thin {
+		width: calc(var(--unit) * 10);
+	}
+
+	.dots {
+		align-self: center;
+		display: grid;
+		gap: calc(var(--unit) * 13);
+	}
+
+	.dots::before,
+	.dots::after {
+		content: '';
+		width: calc(var(--unit) * 21);
+		aspect-ratio: 1;
+		border-radius: 50%;
+		background: var(--text);
+	}
+
+	@media (max-width: 52rem) {
+		.sign {
+			--unit: min(1svh, 0.48vw);
+		}
+	}
+</style>

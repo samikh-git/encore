@@ -1,0 +1,197 @@
+---
+import Example from '../components/Example.astro';
+import Sign from '../components/Sign.astro';
+import Page from '../layouts/Page.astro';
+import { description, repo } from '../site';
+
+const notes = [
+	['How to', 'Export a page as PDF in Safari: File menu, Export as PDF, press return.'],
+	['Apps', 'Notes opens on the last note used, not on a new one.'],
+	['Preferences', 'Open links in a new window.'],
+	['Avoid', "Don't scroll for a setting. Use the search field in System Settings."],
+];
+
+// The size of the circle is how freely Encore acts, as a part of the column.
+const safety: [string, number, string[]][] = [
+	['Does it', 1, ['Clicks and scrolls', 'Types text', 'Opens apps']],
+	['Waits 3 seconds', 0.5, ['Sends what you asked it to send']],
+	['Asks you', 0.2, ['Pays', 'Deletes for good', 'Changes security settings', "Sends what you didn't ask for"]],
+	['Never', 0, ['Types passwords', 'Runs commands']],
+];
+
+const accessibility = [
+	['Voice', 'Say what you want done. Encore does the clicking and typing.'],
+	['Three keys', 'Encore suggests two things to do. Press 1 or 2, or 3 for other suggestions, apps and letters.'],
+	[
+		'Eyes',
+		"Look at a suggestion until it fills up. This uses the Mac's camera. At first, and after a break, you also need a key or the mouse.",
+	],
+	['Read aloud', 'On iPhone, Encore can read its questions and answers aloud.'],
+];
+
+const privacy = [
+	[
+		'Your screen',
+		'Encore sends pictures of it to your AI model while it works or listens. The copies on your Mac are deleted after about an hour.',
+	],
+	['Your voice', 'Your Mac turns speech into text itself, unless you set up OpenAI Realtime or another speech service.'],
+	['Your face', 'You can pick with your eyes. The camera pictures are read on your Mac and dropped at once.'],
+	[
+		'Private apps and websites',
+		"Encore leaves them out of its pictures and doesn't read, click or type in them. Password managers are on the list from the start.",
+	],
+];
+---
+
+<Page>
+	<header class="grid">
+		<Sign />
+		<h1>Encore</h1>
+		<p class="what">{description}</p>
+	</header>
+
+	<main>
+		<Example />
+
+		<section id="memory">
+			<div class="grid">
+				<h2>Memory</h2>
+				<p class="intro">Encore writes its notes in a text file, MEMORY.md, that you can edit.</p>
+				{
+					notes.map(([kind, note]) => (
+						<div>
+							<h3>{kind}</h3>
+							<p>{note}</p>
+						</div>
+					))
+				}
+				<p class="more"><a href="/memory/">How memory works</a></p>
+			</div>
+		</section>
+
+		<section id="safety">
+			<div class="grid">
+				<h2>Safety</h2>
+				<p class="intro">If a button is unclear, a second AI check looks at it. Both checks can be wrong.</p>
+				{
+					safety.map(([what, size, items]) => (
+						<div class="freedom">
+							<h3>{what}</h3>
+							<ul>
+								{items.map((item) => (
+									<li>{item}</li>
+								))}
+							</ul>
+							<i style={`width: ${size * 100}%`} aria-hidden="true" />
+						</div>
+					))
+				}
+				<p class="more"><a href="/safety/">How safety works</a></p>
+			</div>
+		</section>
+
+		<section id="accessibility">
+			<div class="grid">
+				<h2>Accessibility</h2>
+				<p class="intro">You can ask Encore by voice, with three keys or with your eyes.</p>
+				{
+					accessibility.map(([what, text]) => (
+						<div>
+							<h3>{what}</h3>
+							<p>{text}</p>
+						</div>
+					))
+				}
+				<p class="more"><a href="/accessibility/">How accessibility works</a></p>
+			</div>
+		</section>
+
+		<section id="privacy">
+			<div class="grid">
+				<h2>Privacy</h2>
+				<p class="intro">Nothing is sent to us. Encore has no usage tracking.</p>
+				{
+					privacy.map(([what, text]) => (
+						<div>
+							<h3>{what}</h3>
+							<p>{text}</p>
+						</div>
+					))
+				}
+				<p class="more"><a href="/privacy/">How privacy works</a></p>
+			</div>
+		</section>
+	</main>
+
+	<footer class="grid">
+		<p>{repo ? <a href={repo}>Get the code</a> : 'Encore'}</p>
+		<p>In testing on one Mac.<br />There is an early iPhone version.</p>
+		<p>
+			Built on <a href="https://github.com/MiG-NJU/MiniSkydive">MiniSkydive</a>.<br />The iPhone version uses parts
+			of <a href="https://github.com/PallavAg/mobile-dive">Mobile Dive</a>.
+		</p>
+		<p>Apache License 2.0</p>
+	</footer>
+</Page>
+
+<style>
+	/* The first sheet: the sign on the left half, the facts on the right. */
+	header {
+		position: relative;
+		align-content: start;
+		row-gap: 1rem;
+		min-height: 100svh;
+		padding: var(--margin);
+	}
+
+	h1,
+	.what {
+		grid-column: 3 / -1;
+	}
+
+	main > :global(section) {
+		padding: var(--sheet) var(--margin) 0;
+	}
+
+	h2,
+	.intro,
+	.more {
+		grid-column: 1 / -1;
+	}
+
+	/* Close to its heading, away from the columns. */
+	.intro {
+		margin-top: -1.5rem;
+	}
+
+	/* The circles stand on one line, whatever the length of the list above them. */
+	.freedom {
+		display: flex;
+		flex-direction: column;
+	}
+
+	.freedom i {
+		aspect-ratio: 1;
+		border-radius: 50%;
+		background: var(--text);
+	}
+
+	.freedom ul {
+		flex-grow: 1;
+		padding-bottom: 2.5rem;
+	}
+
+	footer {
+		padding: var(--sheet) var(--margin) var(--margin);
+	}
+
+	@media (max-width: 52rem) {
+		header {
+			grid-template-columns: 45fr 55fr;
+		}
+
+		header > :global(:not(.sign)) {
+			grid-column: 2;
+		}
+	}
+</style>

@@ -1,0 +1,170 @@
+---
+import Facts from '../components/Facts.astro';
+import Part from '../components/Part.astro';
+import Detail from '../layouts/Detail.astro';
+
+const keys = [
+	['⌥ Space', 'Show or hide Encore'],
+	['⌃ Space', 'Turn Live, which listens, on or off'],
+	['⌥ P', 'Open the suggestions, once Pick mode is on'],
+	['1, 2, 3', 'Pick the top one, the bottom one, or Neither'],
+	['Esc', 'Stop the task, or close the suggestions'],
+	['Esc Esc', 'Stop everything and turn Live off'],
+];
+
+const path = [
+	['Two suggestions', 'Complete requests, such as “Reply to this email”. Neither shows others, some of them in groups.'],
+	['Which app', 'Two apps at a time, six at most: first the ones that are open, then those you use, then the rest.'],
+	['Letters', 'The alphabet in halves, until one letter is left. After each letter Encore shows requests with a word that begins like that, and what you spelled so far.'],
+	['Do it', 'The last screen shows the request once more, with Do it and Back. Nothing runs before Do it.'],
+];
+
+const habits = [
+	['When', 'A request counts half as much after 14 days. One made at about this time of day counts 1.3 times.'],
+	['Where', 'One made in the app you are in counts 3 times. One made in another app counts 0.3 times.'],
+	['After what', 'One that followed the same thing you just did counts up to 10 times.'],
+	['Habit or model', 'With no history in an app, the model decides. After 10 requests there, your habits count as much as the model.'],
+];
+
+const eyes = [
+	['Camera', 'Up to 20 pictures a second. macOS finds the nearest face, so someone behind you can’t pick.'],
+	['Eyes', 'Google’s Face Landmarker measures the corners, lids and iris of each eye. A picture becomes 20 numbers and is dropped.'],
+	['Place on the screen', 'Five of those numbers, each with its own weight, and a fixed shift give a position in millimetres. The middle of the last five readings counts.'],
+	['Drift', 'You never sit in exactly the same place. Encore compares where your looks gather with where the words are, and shifts everything by the difference.'],
+	['Hold', 'The place you look at fills up in 1.2 seconds, and Do it in 1.8. Looking away for a quarter of a second cancels. A blink doesn’t.'],
+];
+---
+
+<Detail
+	name="Accessibility"
+	intro="You can ask Encore by voice, with three keys or with your eyes."
+	caption="Where to look: one choice at the top, one at the bottom, Neither at the right."
+>
+	<div class="screen" slot="shape" aria-hidden="true">
+		<div class="one"><span>1</span></div>
+		<div class="two"><span>2</span></div>
+		<div class="three"><span>3</span></div>
+	</div>
+
+	<Part name="Voice">
+		<p>
+			With Live on, a small program on your Mac listens for speech. A second one, SenseVoice, turns it into text there too.
+			You download it once, 239 MB. The sound isn't sent anywhere, unless you choose OpenAI Realtime or another speech service.
+		</p>
+		<p>
+			Encore starts before you finish. While you are still speaking it may do something harmless, such as opening the app
+			you named. The rest waits until you have been silent for 0.3 seconds.
+		</p>
+		<p>
+			You can type every request too, and Encore's short replies can appear as captions at the bottom of the screen.
+		</p>
+	</Part>
+
+	<Part name="Shortcuts">
+		<Facts rows={keys} />
+	</Part>
+
+	<Part name="Three keys">
+		<p>
+			Pick mode lets you ask without typing or speaking. Turn it on in Settings, Control. Each screen has two choices and a
+			way out, and you go through these in order until you find what you want:
+		</p>
+		<Facts rows={path} numbered />
+		<p>
+			Which of the two is on top is left to chance. Otherwise Encore couldn't tell whether you liked the suggestion or the
+			place.
+		</p>
+	</Part>
+
+	<Part name="Where suggestions come from">
+		<p>
+			The model gets the name of the app in front, the names of its buttons, your notes, and past requests that fit the
+			moment. It suggests up to 12 things. Encore mixes them with your own habits, taken from the activity log:
+		</p>
+		<Facts rows={habits} />
+		<p>
+			The model has 12 seconds. If it doesn't answer, your habits are enough to go on. A suggestion is never permission to
+			send or delete: Encore still asks.
+		</p>
+	</Part>
+
+	<Part name="Eyes">
+		<p>
+			With eye movements on, the same choices move to the edges of the screen. Up and down is what a camera sees best, so
+			the two choices are at the top and the bottom. The middle is free for reading and resting.
+		</p>
+		<Facts rows={eyes} />
+		<p>
+			Nothing fills until you have looked at both choices, or 3 seconds have passed. A long look never answers two screens, because
+			you have to look away first.
+		</p>
+	</Part>
+
+	<Part name="How it learns your eyes">
+		<p>
+			There is no setup. You begin by picking with a key or the mouse while you look at your choice, and each pick corrects
+			the weights a little. When a reading is far off, you were probably looking elsewhere, so it counts less.
+		</p>
+		<p>
+			After three correct readings in a row, with the top and the bottom among them, your eyes can pick. After two wrong ones
+			in the last four, it only watches and learns again. Back stops it from learning from a wrong pick.
+		</p>
+		<p>
+			After ten minutes without it, Do it needs a key or the mouse until two picks have shown how you sit now. Forget my eyes
+			starts from the beginning.
+		</p>
+	</Part>
+
+	<Part name="Read aloud">
+		<p>
+			On iPhone, Encore can read its questions, answers and problems aloud while you talk with it. It uses a voice on the
+			iPhone, or a speech model through your OpenRouter account. If that one doesn't answer, the iPhone's own voice speaks.
+			It is off until you turn it on.
+		</p>
+	</Part>
+
+	<Part name="Limits">
+		<p>
+			Eye picking doesn't work entirely without hands yet: it needs a key or the mouse at first and after a break. It works on
+			the screen with the camera, and Google's model has to be installed separately.
+		</p>
+		<p>
+			The app names some of its controls for VoiceOver, but it hasn't been tested with it.
+		</p>
+	</Part>
+</Detail>
+
+<style>
+	/* The real proportions, from PickZones in EyePick.swift. */
+	.screen {
+		position: relative;
+		aspect-ratio: 1.6;
+	}
+
+	.screen div {
+		position: absolute;
+		display: grid;
+		place-items: center;
+		background: var(--text);
+		color: var(--paper);
+		font-size: var(--large);
+		font-weight: 700;
+		line-height: 1;
+	}
+
+	.one,
+	.two {
+		inset: 0 0 auto;
+		height: 30%;
+	}
+
+	.two {
+		inset: auto 0 0;
+	}
+
+	.three {
+		inset: 38% 0 auto auto;
+		width: 20%;
+		height: 24%;
+	}
+</style>

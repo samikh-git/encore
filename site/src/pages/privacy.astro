@@ -1,0 +1,121 @@
+---
+import Facts from '../components/Facts.astro';
+import Part from '../components/Part.astro';
+import Detail from '../layouts/Detail.astro';
+
+const leaves = [
+	['Pictures of your screen', 'While Encore works on a request, and while Live is on. At most 1,280 pixels on the long side, unless you change it.'],
+	['Your requests', 'As text, with the steps of the task so far.'],
+	['Your notes', 'With every task, as part of the instructions.'],
+	['Your activity log', 'As text, to update the notes. The review can also look at screenshots that still exist.'],
+	['For suggestions', 'With Pick mode on: the app in front, the names of its buttons, and past requests that fit.'],
+	['Your voice', 'Only if you choose OpenAI Realtime or another speech service.'],
+];
+
+const stays = [
+	['Screenshots', 'Checked every ten minutes while Encore is open. Those older than an hour are deleted, and together they never take much more than 25 MB.'],
+	['Activity log', 'Your requests, the steps, the replies and how each task ended. It stays until you delete it.'],
+	['What Encore typed', 'Only its length is kept, unless the text was already in your request.'],
+	['API keys', 'In the macOS Keychain. A key only goes to the address it was entered for.'],
+	['Eye movements', 'A short list of numbers that says how your eyes look to the camera. No pictures.'],
+	['Pick mode', 'What was suggested, what you picked, and in which app. In the activity log.'],
+];
+---
+
+<Detail
+	name="Privacy"
+	intro="Nothing is sent to us. Encore has no usage tracking."
+	caption="A picture of your screen, without the private app."
+>
+	<div class="screen" slot="shape" aria-hidden="true"><i></i></div>
+
+	<Part name="What leaves your Mac">
+		<p>
+			Encore has no server of its own. It talks to the AI service you connect, with your key. That service gets:
+		</p>
+		<Facts rows={leaves} />
+		<p>
+			With Live on, Encore looks at the screen when something changes. After a few looks where it had nothing to do, it slows
+			down and then stops sending pictures until your next request.
+		</p>
+	</Part>
+
+	<Part name="Who gets it">
+		<p>
+			OpenRouter passes requests on to other companies, and some may keep them or train on them. Private providers, in
+			Settings, Model, asks for only those that do neither. It is off until you turn it on, and not every model is available
+			that way.
+		</p>
+		<p>
+			If you connect a model on your own computer, the pictures and text go no further than that computer.
+		</p>
+	</Part>
+
+	<Part name="What stays on your Mac">
+		<Facts rows={stays} />
+		<p>The folder with the log and the screenshots can only be opened by your user account.</p>
+	</Part>
+
+	<Part name="Private apps">
+		<p>
+			A private app is left out when macOS makes the picture, so it is never in it. The names of its buttons aren't read
+			either, and a click or key that would land in it is blocked. These are on the list from the start: Passwords, Keychain
+			Access, 1Password, Bitwarden, KeePassXC, Proton Pass and Enpass.
+		</p>
+		<p>
+			Before a picture is used, Encore looks at which windows are visible. If a private app has just opened and isn't left
+			out yet, the picture is thrown away. When you add an app to the list, all saved screenshots are deleted, because they
+			may show it.
+		</p>
+	</Part>
+
+	<Part name="Private websites">
+		<p>
+			A website covers everything under it: example.com includes mail.example.com. To macOS a browser is one app, so while it
+			shows a private website in any open window, the whole browser is left out. The same happens if the browser doesn't say
+			which page it shows.
+		</p>
+		<p>
+			This has been tested in Safari and Chrome. The name of a private page in a background tab can still be seen, and pages
+			inside other apps are not covered.
+		</p>
+	</Part>
+
+	<Part name="Your face">
+		<p>
+			The camera is only on while the suggestions are open, and turns off after two minutes without a pick. Each picture is
+			turned into numbers on your Mac and dropped.
+		</p>
+		<p>
+			Google's software does the measuring. It normally reports usage figures to Google and has no switch for that. So Encore
+			runs it as a separate program that macOS gives no network and no way to write files. It tests the block when it starts,
+			and refuses to run without it.
+		</p>
+	</Part>
+
+	<Part name="On iPhone">
+		<p>
+			The iPhone version works without your Mac, with your own OpenRouter key. It sends pictures of the screen while it works,
+			your requests and your notes. With learning on, it also sends a log of recent tasks.
+		</p>
+		<p>
+			The iPhone turns speech into text itself. With voice on, the text of everything it hears between tasks goes to the
+			model, which decides whether it was meant for Encore. That can include talk that wasn't. Password apps are never
+			pictured or opened.
+		</p>
+	</Part>
+</Detail>
+
+<style>
+	.screen {
+		position: relative;
+		aspect-ratio: 1.6;
+		background: var(--text);
+	}
+
+	.screen i {
+		position: absolute;
+		inset: 22% 12% 26% 46%;
+		background: var(--paper);
+	}
+</style>

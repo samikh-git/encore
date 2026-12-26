@@ -1,0 +1,70 @@
+---
+// A page that explains one part in full: a shape on the left, the name on the right, then the parts one below the other.
+import Page from './Page.astro';
+import { details } from '../site';
+
+interface Props {
+	name: string;
+	intro: string;
+	caption: string;
+}
+const { name, intro, caption } = Astro.props;
+const others = details.filter((d) => d.name !== name);
+---
+
+<Page title={`${name}, Encore`} description={intro}>
+	<header class="grid">
+		<figure>
+			<slot name="shape" />
+			<figcaption>{caption}</figcaption>
+		</figure>
+		<div class="title">
+			<h1>{name}</h1>
+			<p>{intro}</p>
+		</div>
+	</header>
+
+	<main><slot /></main>
+
+	<footer class="grid">
+		<p><a href="/">Encore</a></p>
+		{others.map((d) => <p><a href={d.href}>{d.name}</a></p>)}
+	</footer>
+</Page>
+
+<style>
+	header {
+		padding: var(--margin);
+	}
+
+	figure,
+	.title {
+		grid-column: span 2;
+	}
+
+	figcaption {
+		margin-top: 0.75rem;
+	}
+
+	.title {
+		display: grid;
+		align-content: start;
+		gap: 1rem;
+	}
+
+	main {
+		display: grid;
+		gap: clamp(4rem, 7vw, 6.5rem);
+		padding: clamp(4rem, 8vw, 8rem) var(--margin) 0;
+	}
+
+	footer {
+		padding: var(--sheet) var(--margin) var(--margin);
+	}
+
+	@media (max-width: 52rem) {
+		.title {
+			grid-row: 1;
+		}
+	}
+</style>

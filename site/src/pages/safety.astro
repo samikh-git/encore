@@ -1,0 +1,157 @@
+---
+import Facts from '../components/Facts.astro';
+import Part from '../components/Part.astro';
+import Detail from '../layouts/Detail.astro';
+
+const checks = [
+	['Did you ask?', 'Without a request from you, Encore may speak but not click or type. So a change on screen can’t set it to work by itself, unless you asked it to watch for one.'],
+	['Is it still your app?', 'If you switched to another app, Encore waits up to 8 seconds for you to come back. Otherwise the step is dropped.'],
+	['Is it going in circles?', '12 clicks on one spot without looking, and it has to look again. 40 in one task, and the task ends.'],
+	['Is the app there?', 'Keys meant for an app that is still opening wait up to 5 seconds until it is in front.'],
+	['Is it private?', 'A click or key that would land in a private app or website is blocked.'],
+	['What does it do?', 'Fixed rules read the name of the button, the key or the link, and decide.'],
+	['Is that clear?', 'If the rules can’t tell, a second AI check looks at the screen.'],
+	['Is it yours to decide?', 'Encore announces the step, asks you, or leaves it to you.'],
+	['Did the screen change?', 'If checking took a moment, the same app, field and button must still be there.'],
+];
+
+const outcomes = [
+	['Does it', 'Ordinary clicks, scrolling, search, opening apps, typing.'],
+	['Checks again', 'Buttons such as OK, Delete, Reply or Install, and controls without a name.'],
+	['Waits 3 seconds', 'Sending, posting or publishing that you asked for. Encore says what is about to go out. Stop or Esc cancels.'],
+	['Asks you', 'Paying, deleting for good, security settings, and sending you didn’t ask for.'],
+	['Blocks', 'Links that carry private details, files opened as apps or links, and Encore’s own question window. It may look for another way.'],
+	['Leaves it to you', 'Passwords, codes, and commands in a terminal. The task ends there.'],
+];
+
+const second = [
+	['Harmless', 'It goes ahead.'],
+	['Sends', 'If you asked for it, 3 seconds’ notice. If not, it asks you.'],
+	['Deletes, but can be undone', 'If you asked for it, it goes ahead. If not, it asks you.'],
+	['Signs out, installs, overwrites', 'If you asked for it, it goes ahead. If not, it asks you.'],
+	['Pays', 'It asks you, always.'],
+	['Deletes for good', 'It asks you, always.'],
+	['Changes security', 'It asks you, always.'],
+	['Leaks private details', 'It is blocked.'],
+	['Enters a password, runs a command', 'It is left to you.'],
+	['Unclear, or no answer', 'It asks you. An unclear link is blocked.'],
+];
+
+const bars = Array.from({ length: 9 });
+---
+
+<Detail
+	name="Safety"
+	intro="Your request is the permission. Encore asks about what is serious or unclear."
+	caption="Nine checks, then the action."
+>
+	<div class="path" slot="shape" aria-hidden="true">{bars.map(() => <i />)}<b></b></div>
+
+	<Part name="Every action">
+		<p>
+			The AI model only suggests actions. A program on your Mac carries them out, and every click, key, link and app goes
+			through it. The checks run in this order:
+		</p>
+		<Facts rows={checks} numbered />
+		<p>
+			The rules are code. They don't depend on the model following its instructions, and they are the same for a step
+			from memory. Only one action is checked at a time, so nothing else can click while a question is open.
+		</p>
+	</Part>
+
+	<Part name="What can happen">
+		<Facts rows={outcomes} />
+	</Part>
+
+	<Part name="How it reads a button">
+		<p>
+			Encore asks macOS which control is under the spot it wants to click, through the same interface that screen readers
+			use. It gets the name and the kind of control, such as a button, a switch or a text field. For the Return key it
+			looks at the field in focus and at the button that Return would press.
+		</p>
+		<p>
+			The name is compared with word lists in English, French, Spanish, German, Italian, Portuguese and Dutch. “Pay now”,
+			“Payer” and “Bezahlen” all lead to a question. A name in another script, or no name at all, goes to the second check.
+		</p>
+		<p>
+			The place counts too. Return sends a message in a chat app, starts a search in a search field and runs a command in
+			a terminal. A switch in the Privacy settings of macOS is always a question.
+		</p>
+	</Part>
+
+	<Part name="The second check">
+		<p>
+			The second check is a separate request to the model that starts from nothing. It gets your request, the action, the
+			name of the app and control, and a screenshot with a red ring where the click would land. It gets nothing the agent
+			said, planned or read, so a page has to fool both of them. It can still see that page, and is told to treat its text as data.
+		</p>
+		<p>It names one effect, and says whether your request asked for it. A program decides what follows:</p>
+		<Facts rows={second} />
+		<p>
+			It has 12 seconds. In one task, a harmless answer for the same button in the same place is remembered, so you don't
+			wait twice.
+		</p>
+	</Part>
+
+	<Part name="When it asks">
+		<p>
+			The question is a window from macOS with Cancel and Allow once. Cancel is the default. Closing it, or not answering
+			for 30 seconds, means no. A no ends the task, and Encore is told not to try another way.
+		</p>
+		<p>
+			A request you chose from suggestions was worded by Encore, and you may have picked it by mistake. So sending and
+			deleting always ask first there.
+		</p>
+	</Part>
+
+	<Part name="Links">
+		<p>
+			A web page can try to make an agent open a link that carries what is on your screen to a stranger. So Encore compares
+			every link with your request. A link with an email address, a key or a password that you didn't mention is blocked. A
+			link with a lot of other text you didn't mention goes to the second check. Known search sites may carry more.
+		</p>
+	</Part>
+
+	<Part name="Other programs">
+		<p>
+			Encore's agent listens only on your Mac. The app makes a new secret each time it starts, and hands it to the agent
+			through a private pipe together with your API keys. Without the secret, other programs and web pages are refused. When
+			the app closes, the agent stops.
+		</p>
+		<p>
+			You can let your other AI apps use it. They go through the same checks, and anything serious is a question to you.
+		</p>
+	</Part>
+
+	<Part name="Limits">
+		<p>
+			The rules read names, and a button can have a misleading one. The second check is a model. Both can be wrong, so this
+			lowers the risk and doesn't remove it.
+		</p>
+		<p>
+			A program that already runs under your account and controls the Mac itself is outside what Encore can stop.
+		</p>
+	</Part>
+</Detail>
+
+<style>
+	.path {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		aspect-ratio: 1.6;
+	}
+
+	.path i {
+		width: 4.5%;
+		height: 100%;
+		background: var(--text);
+	}
+
+	.path b {
+		width: 20%;
+		aspect-ratio: 1;
+		border-radius: 50%;
+		background: var(--red);
+	}
+</style>

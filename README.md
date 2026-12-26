@@ -18,6 +18,7 @@ an early [iPhone version](ios/README.md).
 | Learning (Python) | `src/encore/` | Memory, reflection, approvals |
 | Eye reader (Python) | `eyes/` | `iris.py`, a small separate program that reads the eyes for Pick mode |
 | iPhone app (Swift) | `ios/` | The iPhone version, on its own. See [ios/README.md](ios/README.md) |
+| Website (Astro) | `site/` | The public page. See [site/README.md](site/README.md) |
 | Model | any OpenAI-compatible vision endpoint | By default `deepseek/deepseek-v4.1-flash-1214` on OpenRouter. Planned: Holo4-35B-A3B on vLLM |
 
 Inside `src/encore/`:

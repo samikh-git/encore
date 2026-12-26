@@ -1,0 +1,48 @@
+---
+// Pairs of a name and what is true of it. `numbered` when the order matters.
+interface Props {
+	rows: string[][];
+	numbered?: boolean;
+}
+const { rows, numbered = false } = Astro.props;
+---
+
+<dl>
+	{
+		rows.map(([name, text], i) => (
+			<div>
+				<dt>{numbered ? `${i + 1}  ${name}` : name}</dt>
+				<dd>{text}</dd>
+			</div>
+		))
+	}
+</dl>
+
+<style>
+	dl {
+		display: grid;
+		gap: 0.75rem;
+		margin: 0.5rem 0;
+	}
+
+	dl > div {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+		gap: 0 var(--gutter);
+	}
+
+	dt {
+		font-weight: 700;
+		white-space: pre-wrap;
+	}
+
+	dd {
+		max-width: 38rem;
+	}
+
+	@media (max-width: 52rem) {
+		dl > div {
+			grid-template-columns: minmax(0, 1fr);
+		}
+	}
+</style>

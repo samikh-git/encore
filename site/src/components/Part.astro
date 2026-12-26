@@ -1,0 +1,42 @@
+---
+// One part of a detail page: its name in the first column, the text beside it.
+interface Props {
+	name: string;
+}
+const { name } = Astro.props;
+---
+
+<section class="grid">
+	<h2>{name}</h2>
+	<div class="text"><slot /></div>
+</section>
+
+<style>
+	h2 {
+		font-size: inherit;
+		line-height: inherit;
+		letter-spacing: normal;
+		margin: 0;
+	}
+
+	.text {
+		grid-column: 2 / -1;
+		display: grid;
+		gap: 1rem;
+	}
+
+	.text > :global(p) {
+		max-width: 38rem;
+	}
+
+	@media (max-width: 52rem) {
+		section {
+			gap: 0.5rem;
+		}
+
+		h2,
+		.text {
+			grid-column: 1 / -1;
+		}
+	}
+</style>

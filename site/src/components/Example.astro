@@ -1,0 +1,248 @@
+---
+// One request, done twice. Every red block is one step, so the shape shows what the notes save.
+// The bar is Encore's own (FloatingCompanionView.swift). Without JavaScript both runs stand there finished.
+const request = 'Play Blue in Green';
+const first = [
+	'Opens Music',
+	'Looks for the search field',
+	'Clicks Search',
+	'Types the song',
+	'Opens the album by mistake',
+	'Goes back',
+	'Plays the song',
+	"Checks that it's playing",
+];
+const second = ['Opens Music', 'Presses ⌘F', 'Types the song', 'Plays the song', "Checks that it's playing"];
+---
+
+<section id="example" aria-label="Example">
+	<div class="grid top">
+		<p>Example,<br />not a recording</p>
+		<div class="bar">
+			<i class="edge" aria-hidden="true"></i>
+			<b data-status>Ready</b>
+			<p><span>{request}</span><b data-now></b></p>
+			<button type="button" hidden>Run</button>
+		</div>
+	</div>
+
+	<div class="runs">
+		<div class="run">
+			<h3>First time</h3>
+			<ol>{first.map((step) => <li data-step>{step}</li>)}</ol>
+		</div>
+		<div class="run">
+			<h3>Second time</h3>
+			<p data-step class="note">
+				Note from the first time: to play a song in Music, open Music, press ⌘F, type the song and press return.
+			</p>
+			<ol>{second.map((step) => <li data-step>{step}</li>)}</ol>
+		</div>
+	</div>
+</section>
+
+<style>
+	/* The bar: 640 by 56, as in the app. */
+	.bar {
+		grid-column: 2 / -1;
+		position: relative;
+		display: grid;
+		grid-template-columns: 6.75rem minmax(0, 1fr) auto;
+		align-items: center;
+		max-width: 40rem;
+		height: 3.5rem;
+		column-gap: 0.75rem;
+		padding: 0 1.25rem 0 2.75rem;
+		background: var(--paper);
+		box-shadow:
+			0 0 0 1px color-mix(in srgb, var(--text) 18%, transparent),
+			0 4px 24px rgb(0 0 0 / 0.16);
+		font-size: 0.9375rem;
+		line-height: 1.25;
+	}
+
+	.bar > b {
+		font-size: 0.8125rem;
+	}
+
+	.edge {
+		position: absolute;
+		inset: 0 auto 0 0;
+		width: 1.375rem;
+		color: var(--text);
+		background:
+			linear-gradient(currentColor 0 0) 0 0 / 8px 100% no-repeat,
+			linear-gradient(currentColor 0 0) 12px 0 / 2px 100% no-repeat;
+	}
+
+	.edge::before,
+	.edge::after {
+		content: '';
+		position: absolute;
+		left: 20px;
+		top: calc(50% - 9px);
+		width: 6px;
+		height: 6px;
+		border-radius: 50%;
+		background: currentColor;
+	}
+
+	.edge::after {
+		top: calc(50% + 3px);
+	}
+
+	.bar p > * {
+		display: block;
+		overflow: hidden;
+		white-space: nowrap;
+		text-overflow: ellipsis;
+	}
+
+	.bar button {
+		height: 1.75rem;
+		padding: 0 0.75rem;
+		border: 0;
+		background: var(--text);
+		color: var(--paper);
+		font: inherit;
+		font-size: 0.8125rem;
+		font-weight: 700;
+		cursor: pointer;
+	}
+
+	.working .edge,
+	.working > b {
+		color: var(--red);
+	}
+
+	.working span {
+		color: var(--quiet);
+		font-size: 0.8125rem;
+	}
+
+	.working button {
+		background: var(--red-field);
+		color: #fff;
+	}
+
+	/* Eight columns: two for each column of the page. */
+	.runs {
+		display: grid;
+		gap: clamp(4rem, 7vw, 7rem);
+		margin-top: clamp(3rem, 6vw, 6rem);
+	}
+
+	.run {
+		display: grid;
+		grid-template-columns: repeat(4, minmax(0, 1fr));
+		gap: 1rem var(--gutter);
+	}
+
+	.note {
+		grid-column: 2 / 4;
+	}
+
+	ol {
+		grid-column: 1 / -1;
+		display: grid;
+		grid-template-columns: repeat(8, minmax(0, 1fr));
+		gap: 1rem var(--gutter);
+	}
+
+	li::before {
+		content: '';
+		display: block;
+		height: clamp(8rem, 17vw, 17rem);
+		margin-bottom: 0.75rem;
+		background: var(--red);
+	}
+
+	[data-step='todo'] {
+		visibility: hidden;
+	}
+
+	@media (max-width: 52rem) {
+		.bar {
+			grid-column: 1 / -1;
+			grid-template-columns: 4rem minmax(0, 1fr) auto;
+			padding-right: 0.875rem;
+		}
+
+		/* Side by side, so the two heights can be compared. */
+		.runs {
+			grid-template-columns: 1fr 1fr;
+			gap: var(--gutter);
+		}
+
+		.run {
+			display: flex;
+			flex-direction: column;
+		}
+
+		ol {
+			grid-template-columns: 1fr;
+		}
+
+		li::before {
+			height: 3rem;
+			margin-bottom: 0.375rem;
+		}
+
+		.note {
+			order: 1;
+			margin-top: 1rem;
+		}
+	}
+</style>
+
+<script>
+	const section = document.querySelector<HTMLElement>('#example')!;
+	const bar = section.querySelector<HTMLElement>('.bar')!;
+	const status = bar.querySelector<HTMLElement>('[data-status]')!;
+	const now = bar.querySelector<HTMLElement>('[data-now]')!;
+	const button = bar.querySelector('button')!;
+	const steps = [...section.querySelectorAll<HTMLElement>('[data-step]')];
+	const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
+	let run = 0;
+
+	function show(working: boolean, step = '') {
+		bar.classList.toggle('working', working);
+		status.textContent = working ? 'Working' : 'Ready';
+		now.textContent = step;
+	}
+
+	function stop() {
+		run++;
+		show(false);
+		button.textContent = 'Run';
+		for (const step of steps) step.dataset.step = '';
+	}
+
+	async function start() {
+		const mine = ++run;
+		button.textContent = 'Stop';
+		for (const step of steps) step.dataset.step = 'todo';
+		for (const step of steps) {
+			const acting = step.matches('li');
+			step.dataset.step = '';
+			show(acting, acting ? step.textContent! : '');
+			await wait(acting ? 550 : 1800);
+			if (mine !== run) return;
+		}
+		stop();
+	}
+
+	button.hidden = false;
+	button.addEventListener('click', () => (button.textContent === 'Run' ? start() : stop()));
+
+	if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+		new IntersectionObserver(
+			(entries, observer) => {
+				if (!entries.some((entry) => entry.isIntersecting)) return;
+				observer.disconnect();
+				start();
+			},
+			{ threshold: 0.6 },
+		).observe(section.querySelector('.run')!);
+	}
+</script>

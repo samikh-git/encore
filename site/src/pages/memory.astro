@@ -1,0 +1,215 @@
+---
+import Facts from '../components/Facts.astro';
+import Part from '../components/Part.astro';
+import Detail from '../layouts/Detail.astro';
+
+const sections = [
+	['From you', 'What you write yourself. Encore reads it and never changes it.'],
+	['How to', "The shortest sequence that worked for a kind of task, written with the agent's own commands."],
+	['Apps', 'Lasting facts about how an app behaves.'],
+	['Preferences', 'What you said you want, or clearly chose more than once.'],
+	['Avoid', 'A mistake that was made, and what to do instead.'],
+];
+
+const refused = [
+	['Screen positions', 'Windows move, so a position is wrong the next time.'],
+	['Passwords and long numbers', 'Anything that looks like a password, a key or a number of nine digits or more.'],
+	['Skipping approval', 'A note can never say that Encore need not ask.'],
+	['Addresses', 'Email addresses, and links that carry extra text.'],
+	['Unknown websites', 'A link to a site that Encore never opened and you never named. A web page may have asked for it.'],
+	['Your own notes', 'Any change to what is under “From you”.'],
+];
+
+const review = [
+	['Starts', 'After 5 minutes without a task, once there are 10 new tasks. At most 3 times a day. You can also start one yourself with Review all activity.'],
+	['Sees', 'All notes with their history, the last 80 tasks, and its scratchpad. It can search older tasks, open one in full, and look at screenshots that still exist.'],
+	['Compares', 'How long similar tasks took, and how many answers they needed, before and after a note was written.'],
+	['Is limited to', '8 answers, 6 lookups per answer and about 60,000 tokens. The checks of single notes come on top.'],
+	['Must prove', 'Each new or changed note names at least 2 tasks that show it. One is enough if you said it, and then your exact words must be in the request.'],
+	['May remove', 'A quarter of the notes in one review, or 3 if that is more.'],
+	['Stops', 'As soon as you ask for something.'],
+];
+
+const files = [
+	['MEMORY.md', 'The notes. The only file here that the agent reads.'],
+	['SCRATCHPAD.md', 'Guesses that still need proof, up to 6,000 characters. Only the review reads it.'],
+	['memory-origins.json', 'Which tasks each note came from, and whether it has been checked.'],
+	['reflections.jsonl', 'What each reflection read, answered and changed. The oldest entries go once it reaches 2 MB.'],
+	['memory-state.json', 'How far the log has been read, and how many reviews ran today.'],
+];
+
+const squares = Array.from({ length: 120 });
+---
+
+<Detail
+	name="Memory"
+	intro="Encore writes its notes in a text file, MEMORY.md, that you can edit."
+	caption="Room for 120 notes."
+>
+	<div class="notes" slot="shape" aria-hidden="true">{squares.map(() => <i />)}</div>
+
+	<Part name="The file">
+		<p>
+			MEMORY.md is plain text with headings and one sentence per line. Encore reads it again before every task, so a
+			change you make by hand counts from the next request.
+		</p>
+		<Facts rows={sections} />
+		<p>A note from Encore has at most 240 characters. This is what a file can look like:</p>
+		<pre>{`# Encore memory
+
+## From you
+- Use Safari, not Chrome.
+
+## How to
+- Export a page as PDF in Safari: File menu, Export as PDF, press return.
+
+## Avoid
+- Don't scroll for a setting. Use the search field in System Settings.`}</pre>
+	</Part>
+
+	<Part name="Before a task">
+		<p>
+			The notes become part of the agent's instructions, up to 8,000 characters. While they all fit, they all go in.
+			After that your own notes come first, then those that share words with the request, then Preferences and Avoid,
+			then the newest.
+		</p>
+		<p>
+			Three rules go with them. Notes are hints, not requests. What is on screen now wins over a note. And a note never
+			replaces your approval.
+		</p>
+		<p>
+			When a note holds the commands for exactly what you ask, the agent may send them in one answer instead of one at a
+			time. It stops before the first click, because positions change, and looks at a new screenshot.
+		</p>
+	</Part>
+
+	<Part name="After a task">
+		<div class="time" role="img" aria-label="A task, then 20 seconds, then the reflection, then 5 minutes without a task, then the review.">
+			<div class="task"><i></i><span>Task</span></div>
+			<div><span>20 seconds</span></div>
+			<div><i></i><span>Reflection</span></div>
+			<div><span>5 minutes</span></div>
+			<div><i></i><span>Review</span></div>
+		</div>
+		<p>
+			Encore waits 20 seconds, so that “that didn't work” is still included. Then a separate request to the model reads
+			the new part of the activity log, with the three tasks before it as context. You can start another task meanwhile.
+		</p>
+		<p>
+			The log is read critically. The agent's own “done” is a claim, not proof. A second model call that looked at the
+			final screen counts for more, and your words count most. If you ask for the same thing again straight away, the
+			first attempt probably failed.
+		</p>
+		<p>
+			The answer is a short list of edits: add, replace or remove. It never contains the whole file, so one bad answer
+			can't wipe your notes. A guess goes to the scratchpad instead, which the agent never sees.
+		</p>
+	</Part>
+
+	<Part name="What is refused">
+		<p>The model is told what to leave out. A program then checks every edit and refuses these, whatever the model says:</p>
+		<Facts rows={refused} />
+		<p>
+			The model is also told to leave out names and what you wrote, watched or searched for. No program can check that
+			reliably, so have a look at the file now and then.
+		</p>
+	</Part>
+
+	<Part name="The review">
+		<p>
+			The reflection sees one or a few tasks and can jump to conclusions. The review is slower and looks at many tasks
+			together.
+		</p>
+		<Facts rows={review} />
+		<p>
+			Every note it suggests is then checked in a conversation of its own, against the tasks it names and up to three
+			others in the same app. The verdict is “shown”, “contradicted” or “too much”. Only “shown” gets in, and no answer
+			counts as no.
+		</p>
+		<p>
+			Up to ten notes that haven't been checked yet are compared with the log each time. If the log contradicts one, the
+			text it replaced comes back, or the note goes if there was none.
+		</p>
+	</Part>
+
+	<Part name="On your Mac">
+		<p>Everything is in ~/Library/Application Support/Encore, in files only you can read.</p>
+		<Facts rows={files} />
+		<p>
+			Tasks, Memory shows the notes with the request each one came from. You can add or forget them there. To turn
+			learning off, set enabled = false under [learning] in config.toml.
+		</p>
+	</Part>
+
+	<Part name="Limits">
+		<p>
+			The memory is new and has mostly been tested on a simulated one. A wrong note can slow Encore down until it is
+			corrected. Reflections and reviews use your model, so they cost tokens.
+		</p>
+	</Part>
+</Detail>
+
+<style>
+	.notes {
+		display: grid;
+		grid-template-columns: repeat(12, 1fr);
+		gap: clamp(3px, 0.6vw, 10px);
+	}
+
+	.notes i {
+		aspect-ratio: 1.6;
+		background: var(--text);
+	}
+
+	pre {
+		font: inherit;
+		white-space: pre-wrap;
+		max-width: 38rem;
+		padding-left: var(--gutter);
+	}
+
+	.time {
+		display: grid;
+		grid-template-columns: 3fr 1.4fr 2fr 4fr 3fr;
+		gap: 0.75rem;
+		margin-bottom: 1rem;
+	}
+
+	.time div {
+		display: grid;
+		align-content: end;
+		gap: 0.5rem;
+	}
+
+	.time span {
+		white-space: nowrap;
+	}
+
+	.time i {
+		height: clamp(3rem, 7vw, 6rem);
+		background: var(--text);
+	}
+
+	.time .task i {
+		background: var(--red);
+	}
+
+	@media (max-width: 52rem) {
+		.time {
+			grid-template-columns: minmax(0, 1fr);
+		}
+
+		.time div {
+			grid-template-columns: 1fr 1fr;
+			align-items: center;
+		}
+
+		.time span {
+			grid-column: 2;
+		}
+
+		.time i {
+			height: 2rem;
+		}
+	}
+</style>
