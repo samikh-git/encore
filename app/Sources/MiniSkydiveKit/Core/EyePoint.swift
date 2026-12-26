@@ -113,7 +113,8 @@ public struct LiveReader: Equatable, Codable, Sendable {
     }
     // Millimetres for a move of one eye width. The first numbers are rough: they come from two recordings of one person.
     // The lids close when you look down and cover part of the iris, so each direction looks at all numbers.
-    private var x = Line([-1200, -900, 0, 0, 0, -30], unsure: [700, 700, 500, 500, 300, 60])
+    // Sideways the two numbers go opposite ways: the camera sees you mirrored, and `iris.py` already turned the model's own guess around.
+    private var x = Line([-1200, 900, 0, 0, 0, -30], unsure: [700, 700, 500, 500, 300, 60])
     private var y = Line([-500, -1000, 0, 0, 0, 20], unsure: [600, 600, 500, 500, 300, 60])
     public private(set) var looks = 0
     /// Learned since you sat down.

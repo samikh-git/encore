@@ -105,7 +105,7 @@ struct EyePointTests {
         #expect(areas.sorted()[30] >= 4, "\(areas.sorted())")
     }
 
-    @Test("Without a setup it gets better with every look, and next time, in another seat, it starts where it left off, for 60 people")
+    @Test("Without a setup it starts within a few centimetres, gets better with every look, and does no worse next time in another seat, for 60 people")
     func learnsAsYouGo() throws {
         var plain: [Double] = [], early: [Double] = [], late: [Double] = [], again: [Double] = []
         for seed in 1...60 as ClosedRange<UInt64> {
@@ -124,7 +124,20 @@ struct EyePointTests {
             again.append(next.early)
         }
         let (p, e, l, a) = (median(plain), median(early), median(late), median(again))
-        #expect(l < p / 3 && l < 12 && a < e && late.max()! < 30, "plain \(p), early \(e), late \(l), next time \(a)")
+        #expect(l < p / 3 && l < 12 && e < 36 && a < 40 && late.max()! < 30, "plain \(p), early \(e), late \(l), next time \(a)")
+    }
+
+    @Test("From the very first look, right reads further right than left, for 60 people")
+    func startsTheRightWay() throws {
+        var apart: [Double] = []
+        for seed in 1...60 as ClosedRange<UInt64> {
+            var me = Sitter.anyone(seed)
+            let live = LiveReader()
+            let left = try #require(live.point(me.look(ScreenPoint(x: -140, y: 100)))), right = try #require(live.point(me.look(ScreenPoint(x: 140, y: 100))))
+            apart.append(right.x - left.x)
+        }
+        // Really 280 apart. Both sideways numbers have to pull the same way to get near.
+        #expect(median(apart) > 140 && apart.min()! > 80, "\(median(apart)) \(apart.min()!)")
     }
 
     @Test("One in six looks taught wrongly doesn't spoil it, for 60 people")

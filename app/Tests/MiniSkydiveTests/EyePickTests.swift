@@ -177,6 +177,63 @@ struct EyePickTests {
         #expect(Double(right) >= 0.9 * Double(all), "\(right) of \(all)")
     }
 
+    @Test("When everything reads too high or too low, as after sitting down again, the eyes still pick right, for 40 people")
+    func shiftedReading() {
+        var right = 0, wrong = 0, all = 0
+        for seed in 1...40 as ClosedRange<UInt64> {
+            var known = Looker(seed)
+            _ = known.getsKnown()
+            for way in [-1.0, 1] {
+                // About 32 mm on the screen, what two recordings of one person a minute apart differed by.
+                var me = Looker(seed, reader: known.picker.reader)
+                me.me = known.me
+                me.me.squint.up += way * 32 / me.me.at.away
+                for want in [1, 2] {
+                    me.picker.show(Looker.pair)
+                    let got = me.look(1, 0.6) ?? me.look(2, 0.6) ?? me.look(want, 3)
+                    all += 1; right += got == want ? 1 : 0; wrong += got != nil && got != want ? 1 : 0
+                }
+            }
+        }
+        #expect(Double(right) >= 0.95 * Double(all) && wrong <= all / 50, "\(right) right, \(wrong) wrong of \(all)")
+    }
+
+    @Test("Resting at the heading picks nothing either when everything reads too high or too low: at most 1 minute in 20")
+    func shiftedResting() {
+        var picks = 0, all = 0
+        for seed in 1...40 as ClosedRange<UInt64> {
+            var known = Looker(seed)
+            _ = known.getsKnown()
+            for shift in [-30.0, -15, 15, 30] {
+                var me = Looker(seed, reader: known.picker.reader)
+                me.me = known.me
+                me.me.squint.up += shift / me.me.at.away
+                me.picker.show(Looker.pair)
+                all += 1
+                guard me.look(1, 0.5) == nil, me.look(2, 0.5) == nil else { continue }
+                for _ in 0..<10 where me.look(nil, 3) != nil { picks += 1; break }
+            }
+        }
+        #expect(picks <= all / 40, "\(picks) of \(all)")
+    }
+
+    @Test("Looks at the keyboard don't move the places, for 40 people")
+    func keyboard() {
+        var right = 0, all = 0
+        for seed in 1...40 as ClosedRange<UInt64> {
+            var me = Looker(seed)
+            _ = me.getsKnown()
+            me.picker.show(Looker.pair)
+            let end = me.t + 6
+            while me.t < end { me.t += 1 / Looker.perSecond; _ = me.picker.feed(me.me.look(ScreenPoint(x: 0, y: 330)), at: me.t) }
+            for want in [1, 2] {
+                me.picker.show(Looker.pair)
+                all += 1; right += (me.look(1, 0.6) ?? me.look(2, 0.6) ?? me.look(want, 3)) == want ? 1 : 0
+            }
+        }
+        #expect(Double(right) >= 0.95 * Double(all), "\(right) of \(all)")
+    }
+
     @Test("Many rounds of sitting down again never make it less sure than at first")
     func neverLost() {
         var reader = LiveReader()

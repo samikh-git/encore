@@ -110,6 +110,9 @@ look to the camera. Once it has read three in a row right, your eyes can pick to
 learning a wrong one, and it only watches again when it is wrong too often. After a break of ten minutes, "Do it" needs a key until two picks
 have shown how you sit now. **Forget my eyes** starts afresh.
 
+How high or low the camera reads your eyes shifts each time you sit down. So on every screen Encore compares where your looks gather with
+where the words are, and moves the places along.
+
 The camera is on only while the panel is open. Its pictures are read on this Mac and dropped at once. What Encore learned is a short list of
 numbers in its settings. Reading the eyes takes Google's iris model (Apache 2.0, about 70 MB with its software). To add it:
 
