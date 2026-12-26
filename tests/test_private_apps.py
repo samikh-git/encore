@@ -194,3 +194,15 @@ def test_no_private_provider_is_explained_in_words():
     llm = UnifiedDualModeLLM(LLMConfig(base_url="https://openrouter.ai/api/v1", private_providers=True))
     assert "turn off Private providers" in llm._problem("x", 404, "{}")
     assert llm._problem("x", 500, "oops") == "x HTTP 500: oops"
+
+
+def test_only_the_usual_model_has_a_price_limit():
+    """GPT 6.1 Terra costs more than the limit, so OpenRouter said nobody offers it."""
+    def payloads(model):
+        llm = UnifiedDualModeLLM(LLMConfig(base_url="https://openrouter.ai/api/v1", model=model))
+        return llm.build_fast_action_payload([]), llm.build_low_reflect_payload([])
+
+    for p in payloads(load_config(ROOT / "config.toml").llm.model):
+        assert p["provider"]["max_price"] == {"prompt": 0.25, "completion": 1.0} and "service_tier" not in p
+    for p in payloads("openai/gpt-6.1-terra"):
+        assert "max_price" not in p["provider"] and p["service_tier"] == "default"

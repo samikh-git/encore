@@ -42,8 +42,10 @@ def _ensure_loopback_no_proxy() -> None:
             os.environ[key] = ",".join(items)
 
 
-# OpenRouter picks the cheapest host by default. Prefer quick ones, with a price limit in $ per million tokens.
-_FAST_HOSTS = {"sort": "latency", "max_price": {"prompt": 0.25, "completion": 1.0}}
+# OpenRouter picks the cheapest host by default. Prefer quick ones. The price limit, in $ per million tokens, keeps the usual model off its
+# expensive hosts. A model the user chose costs what it costs: a limit would only make it look missing.
+_USUAL_MODEL = "deepseek/deepseek-v4.1-flash-1214"
+_MAX_PRICE = {"prompt": 0.25, "completion": 1.0}
 
 
 @dataclass
@@ -209,11 +211,16 @@ class UnifiedDualModeLLM:
 
     def _hosts(self) -> dict[str, Any]:
         """Which companies behind OpenRouter may answer. Private: only those that neither keep nor train on what they get."""
-        return _FAST_HOSTS | ({"data_collection": "deny", "zdr": True} if self.cfg.private_providers else {})
+        return ({"sort": "latency"} | ({"max_price": _MAX_PRICE} if self.cfg.model == _USUAL_MODEL else {})
+                | ({"data_collection": "deny", "zdr": True} if self.cfg.private_providers else {}))
+
+    def _routing(self) -> dict[str, Any]:
+        """The normal lane for a chosen model, never the dearer fast one."""
+        return {"provider": self._hosts()} | ({} if self.cfg.model == _USUAL_MODEL else {"service_tier": "default"})
 
     def _problem(self, what: str, status: int, body: str) -> str:
         if status == 404 and self.cfg.private_providers and self._is_openrouter():
-            return ("No private provider offers this model at a price Encore accepts. Choose another model, or turn off "
+            return ("No private provider offers this model. Choose another model, or turn off "
                     "Private providers in Settings, Model.")
         return f"{what} HTTP {status}: {body[:300]}"
 
@@ -242,7 +249,7 @@ class UnifiedDualModeLLM:
             payload["chat_template_kwargs"] = template_kwargs
         elif self._is_openrouter():
             payload["reasoning"] = {"enabled": False}
-            payload["provider"] = self._hosts()
+            payload |= self._routing()
         return payload
 
     def build_low_reflect_payload(self, messages: list[dict[str, Any]]) -> dict[str, Any]:
@@ -266,7 +273,7 @@ class UnifiedDualModeLLM:
             payload["chat_template_kwargs"] = template_kwargs
         elif self._is_openrouter():
             payload["reasoning"] = {"effort": self.cfg.reflect_reasoning_effort}
-            payload["provider"] = self._hosts()
+            payload |= self._routing()
         return payload
 
     async def stream_fast_action(self, messages: list[dict[str, Any]]) -> AsyncIterator[str]:
