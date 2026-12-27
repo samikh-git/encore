@@ -11,7 +11,7 @@ struct SendKeyRow: View {
     @State private var result: String?
 
     var body: some View {
-        PageRow(name: "iPhone", note: note) {
+        PageRow(name: "iPhone", info: Self.info, note: code == nil ? nil : "On your iPhone, open Encore, then Settings, and tap Get key from Mac.") {
             VStack(alignment: .leading, spacing: 12) {
                 if let code {
                     Image(nsImage: code.picture).interpolation(.none).resizable().frame(width: 224, height: 224)
@@ -35,10 +35,7 @@ struct SendKeyRow: View {
         .onDisappear(perform: stop)
     }
 
-    private var note: String {
-        code == nil ? "Gives Encore on your iPhone this key, your saved model and your private providers choice. Both need the same Wi-Fi. If macOS asks whether Encore may accept incoming connections, choose Allow."
-                    : "On your iPhone, open Encore, then Settings, and tap Get key from Mac. This code doesn’t contain the key and works once."
-    }
+    private static let info = "Gives Encore on your iPhone this key, your saved model and your private providers choice. Both need the same Wi-Fi. If macOS asks whether Encore may accept incoming connections, choose Allow. The code doesn’t contain the key and works once."
 
     private func start() {
         guard let key = KeychainStore.load(account: vm.llmKeyAccount) else { result = "There is no saved key."; return }

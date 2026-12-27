@@ -10,7 +10,7 @@ struct ChatGPTRows: View {
 
     var body: some View {
         Group {
-            PageRow(name: "Account", note: note) {
+            PageRow(name: "Account", info: info, note: note) {
                 HStack(spacing: 16) {
                     switch account.state {
                     case .ready:
@@ -18,7 +18,7 @@ struct ChatGPTRows: View {
                         Button("Sign out") { ask(.signOut) }.buttonStyle(WordButton())
                     case .waiting:
                         Text("Waiting for your browser").font(.body13).foregroundStyle(Ink.text)
-                        Button("Open the page again") { ask(.signIn) }.buttonStyle(WordButton())
+                        Button("Open again") { ask(.signIn) }.buttonStyle(WordButton())
                         Button("Cancel") { ask(.signOut) }.buttonStyle(WordButton())
                     case .signedOut:
                         Button("Continue with ChatGPT") { ask(.signIn) }.buttonStyle(BlockButton())
@@ -30,7 +30,7 @@ struct ChatGPTRows: View {
                 PageRow(name: "Model") {
                     WordPicker(selection: $vm.llmModel, options: account.models.prefix(3).map { ($0.id, $0.name) })
                 }
-                PageRow(name: "Usage", note: "Encore shares your plan's limits with ChatGPT and Codex. You can set a limit for Encore there.") {
+                PageRow(name: "Usage", info: "Encore shares your plan's limits with ChatGPT and Codex. You can set a limit for Encore there.") {
                     Button("Open ChatGPT usage") { NSWorkspace.shared.open(URL(string: "https://chatgpt.com/settings/usage")!) }
                         .buttonStyle(WordButton())
                 }
@@ -39,14 +39,15 @@ struct ChatGPTRows: View {
         .task(id: vm.connection == .connected) { await follow() }
     }
 
-    private var note: String {
+    private var info: String {
+        "Needs ChatGPT Go, Plus, Pro or Business. A free account can’t be used. What you ask and pictures of your screen go to OpenAI. The sign-in is kept on this Mac."
+    }
+
+    /// Only what is going on right now.
+    private var note: String? {
         if vm.connection != .connected { return "Encore is still starting." }
         if !account.problem.isEmpty { return account.problem }
-        switch account.state {
-        case .ready: return "What you ask and pictures of your screen go to OpenAI. The sign-in is kept on this Mac."
-        case .waiting: return "Allow Encore to use your ChatGPT plan on OpenAI's page."
-        case .signedOut: return "Needs ChatGPT Go, Plus, Pro or Business. A free account can't be used. No API key."
-        }
+        return account.state == .waiting ? "Allow Encore on OpenAI’s page." : nil
     }
 
     private func ask(_ what: ChatGPTAccount.Request) {

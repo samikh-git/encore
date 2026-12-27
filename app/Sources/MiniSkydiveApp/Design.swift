@@ -46,6 +46,7 @@ enum Grid8 {
     static let pageNavX: CGFloat = 32
     static let pageTextX: CGFloat = 208
     static let pageLabelWidth: CGFloat = 144
+    static let pageInfoWidth: CGFloat = 28
     static let pageMargin: CGFloat = 40
 }
 
@@ -257,9 +258,42 @@ struct Page<Section: Hashable, Content: View>: View {
     }
 }
 
-/// One setting: its name in the first column, the control in the second, a plain explanation under it, and a rule.
+/// An explanation for whoever wants one, out of the way for everyone else.
+struct Info: View {
+    let name: String
+    let words: String
+    @State private var open = false
+
+    var body: some View {
+        Button { open = true } label: {
+            Text("i")
+                .font(.body13Bold)
+                .foregroundStyle(open ? Ink.text : Ink.quiet)
+                .frame(width: 18, height: 18)
+                .overlay(Circle().strokeBorder(open ? Ink.text : Ink.quiet, lineWidth: 1))
+                .frame(width: Grid8.pageInfoWidth, height: 28, alignment: .trailing)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(name.isEmpty ? "More information" : "About \(name)")
+        .accessibilityHint(words)
+        .popover(isPresented: $open, arrowEdge: .bottom) {
+            Text(words)
+                .font(.body13)
+                .lineSpacing(2)
+                .foregroundStyle(Ink.text)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(width: 280, alignment: .leading)
+                .padding(16)
+        }
+    }
+}
+
+/// One setting on one line: its name in the first column, the control in the second, and a rule.
+/// `info` explains it behind the "i" in the last column. `note` is only for what is going on right now, such as a problem.
 struct PageRow<Control: View>: View {
     let name: String
+    var info: String? = nil
     var note: String? = nil
     @ViewBuilder var control: Control
 
@@ -279,11 +313,15 @@ struct PageRow<Control: View>: View {
                         Text(note)
                             .font(.body13)
                             .lineSpacing(2)
-                            .foregroundStyle(Ink.quiet)
+                            .foregroundStyle(Ink.text)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                // The column is there on every row, so that all lines end in the same place.
+                Group { if let info { Info(name: name, words: info) } else { Color.clear } }
+                    .frame(width: Grid8.pageInfoWidth, height: 28)
+                    .padding(.leading, 8)
             }
             .padding(.vertical, 10)
             Rule()
