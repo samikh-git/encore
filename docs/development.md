@@ -50,7 +50,7 @@ Quit Encore, keep a zipped copy of the old app, then build. Don't leave a second
 
 `app/scripts/package_dmg.sh` builds a disk image with the Python runtime inside.
 
-`install.sh` can also run straight from the website. It then keeps the code in `~/.encore/code` and puts the app in Applications. This is off until `repo` and `address` are filled in in `site/src/site.ts`.
+`install.sh` can also run straight from the website. It then keeps the code in `~/.encore/code` and puts the app in Applications. `repo` and `address` in `site/src/site.ts` say where the code and the site are.
 
 ## Website
 

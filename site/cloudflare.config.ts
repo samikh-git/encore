@@ -5,6 +5,7 @@ export default defineConfig({
 	worker: {
 		name: 'encore-site',
 		compatibilityDate: '2026-12-17',
+		domains: ['encore.samikh.dev'],
 		assets: {
 			notFoundHandling: '404-page',
 		},
