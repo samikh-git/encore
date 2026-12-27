@@ -2,7 +2,7 @@
 
 Status: steps 1 to 3 done. Step 4 (Encore's own VPN) waits; Clash Mi is used meanwhile. Steps 5 to 10 are
 built in part or in full, and none has fully passed its "Done when" test yet. Step 11 (change your mind in the middle) is built,
-but not proven by voice yet. Written 25 December 2026, updated 26 December.
+but no spoken interruption inside a running task has been recorded yet. Written 25 December 2026, updated 27 December.
 
 **Goal:** Encore runs on the iPhone alone. You ask for something, it sees the screen, taps and types
 in other apps, and gets faster at things it has done before.
@@ -211,6 +211,18 @@ The screens are built in this design.
 Built on 26 December 2026. Works on the iPhone with scripted changes: "no, open Calculator" was open 0.9 s later and the waiting tap never
 happened, and "no, do not send it" stopped a made-up send. **Not proven yet: the same by voice, with another app in front.** Encore's
 microphone did get sound in every second while the screen was shared, but no recognised words were logged.
+
+27 December, from the owner's own test: speech is recognised with another app in front while the screen is shared (several requests in Music).
+But none of the nine spoken tasks recorded an interruption. A correction came after the task had ended, so it took the slow way of a new
+request, and until someone had finished speaking Encore went on tapping. Now:
+
+- From the first word on, Encore touches nothing until it is clear what was said (6 s at most, and not again for 30 s after talk nearby).
+- "No, open Calculator" opens it without the AI, which then goes on from there. A correction within 15 s after a task needs no check either.
+- A full stop left over from the sentence before no longer counts as someone talking.
+- The timings show when someone began to speak, how long Encore kept still, and what was heard but not meant for it.
+
+Tested on the iPhone with words replayed one by one (`say:`), not with a voice. Memory: 2,000 characters made no difference to the first
+word of an answer (0.59 s against 0.58 s without), 6,000, which is the most it sends, perhaps 0.1 s. Seven answers each.
 
 What changed against the plan below: the microphone and a live picture do work together, with Apple's screen sharing instead of the developer
 picture. So there is nothing to win back at the end of a task.

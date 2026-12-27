@@ -260,6 +260,8 @@ check("a silenced microphone is noticed", {
 // Requests that need no AI.
 check("plain requests are read", Direct.read("Open Gmail.") == .open(["Gmail"], then: nil) && Direct.read(". Go back to my home screen.") == .home && Direct.read("go home") == .home && Direct.read("Home screen, please") == .home
     && Direct.read("Please open Notes and write milk") == .open(["Notes"], then: "write milk"))
+check("a plain change of mind needs no AI", Direct.read("no, open the Calculator instead.") == .open(["the Calculator", "Calculator"], then: nil) && Direct.read("Actually, go home") == .home && Direct.read("Wait. Open Notes") == .open(["Notes"], then: nil)
+    && ["Don't open Gmail", "no, don't open Gmail", "No", "no, the other one", "not Gmail"].allSatisfy { Direct.read($0) == nil })
 check("an app's other names", Direct.names("my Apple Music app").contains("Music") && Direct.names("Formula One") == ["Formula One", "Formula 1"] && Direct.names("Gmail") == ["Gmail"])
 check("other requests go to the AI", ["Play some jazz", "Go back", "What's on my home screen?", "Home improvement ideas", "", "Text Mom I'm home", "Reopen it"].allSatisfy { Direct.read($0) == nil })
 
@@ -271,6 +273,12 @@ check("the newest wish is never cut off", wish.forCheck.hasPrefix("NEWEST, overr
 check("a correction is known at once", ["No, the other one", "wait", "Actually, make it Friday", "I meant Ben", "Don't send it", "never mind"].allSatisfy(Heard.isChange) && !["Nothing", "Notes", "and then play it", "The weather is nice"].contains(where: Heard.isChange))
 check("an open sentence gets more time", ["Play Opus 25 by.", "Send it to", "Play Chopin, Op.."].allSatisfy { Heard.hangs($0) && Heard.patience($0, busy: false) > 1500 } && !Heard.hangs("Open Gmail.") && !Heard.hangs(""))
 check("plain ones and stop get less", Heard.patience("stop", busy: true) < 300 && Heard.patience("Open Gmail", busy: false) <= 400 && Heard.patience("Find a good pizza place", busy: false) == 700 && Heard.patience("Open Gmail and", busy: false) > 1500)
+check("only no or wait: the rest is still to come", ["No", "no, wait.", "Actually…", "Hold on"].allSatisfy { Heard.isOnlyChange($0) && Heard.patience($0, busy: true) >= 1500 } && !["No, the other one", "Notes", "", "wait for it"].contains(where: Heard.isOnlyChange)
+    && Heard.patience("No.", busy: true, answering: true) == 500)
+check("a correction is as quick right after a task", Heard.patience("Actually play At Last", busy: false) == 500)
+check("never mind stops", ["Never mind.", "forget it"].allSatisfy { Heard.read($0, busy: true) == .stop } && Heard.read("Never mind the first one", busy: true) != .stop)
+check("a leftover full stop is nobody talking", [".", " ... ", "-..", ""].allSatisfy { Heard.tidy($0).isEmpty } && Heard.tidy(". Open Formula One.") == "Open Formula One." && Heard.tidy("-.. Actually play At Last") == "Actually play At Last" && Heard.tidy("7 times 8") == "7 times 8")
+check("hands keep still for the owner, not for a TV", Heard.holds("play", for: 100, nearby: false) && !Heard.holds("play", for: 6000, nearby: false) && !Heard.holds("and in other news", for: 100, nearby: true) && Heard.holds("no, the other", for: 100, nearby: true))
 check("Encore's own voice isn't the owner", Heard.echoes("shall I send it to Anna", "Shall I send it to Anna?") && !Heard.echoes("no send it to Ben please", "Bluetooth is on.") && Heard.echoes("", "x"))
 
 check("yes by voice is no permission", ["Yes.", "okay", "Go ahead", "yes please"].allSatisfy(Heard.agrees) && !["Yes but to Ben", "No", "Oklahoma", ""].contains(where: Heard.agrees))

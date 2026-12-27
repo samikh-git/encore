@@ -202,7 +202,10 @@ import UIKit
         let turns = [Turn(role: .system, text: Prompts.agent), Turn(role: .user, text: "REQUEST: Turn on Bluetooth\nScreenshot, \(Int(look.size.width)) x \(Int(look.size.height)) pixels:", picture: jpeg, words: await look.scene().listed(in: look.size))]
         let heard = [Turn(role: .system, text: Prompts.meant), Turn(role: .user, text: #"{"heard": "Play some jazz", "second hearing": "", "Encore on screen": "no"}"#)]
         let doubt = [Turn(role: .system, text: Prompts.judge), Turn(role: .user, text: #"USER REQUEST: "Turn on Bluetooth"\nACTION: {"app": "com.apple.Preferences", "action": "tap Bluetooth"}"#, picture: jpeg)]
-        for line in lines.split(separator: "\n") {
+        // "model|||6000": does a memory of that many characters slow the first word down? By turns, so a slow minute hits all alike.
+        let sized = lines.split(separator: "\n").filter { $0.split(separator: "|", omittingEmptySubsequences: false).count > 3 }
+        let rounds = sized.isEmpty ? 1 : 7
+        for _ in 0..<rounds { for line in lines.split(separator: "\n") {
             let parts = line.split(separator: "|", omittingEmptySubsequences: false).map(String.init), mind = OpenRouter(key: saved.key, model: parts[0], privately: saved.privately)
             func time(_ name: String, _ turns: [Turn], _ tokens: Int, _ own: [String: Any]) async {
                 var extra = own.merging(["stream": true, "usage": ["include": true]]) { a, _ in a }
@@ -228,10 +231,18 @@ import UIKit
                     log("\(line) \(name): \(code), headers \(headers), first word \(first), all \(ms()) ms, \(host), \(usage): \(text.prefix(90).replacingOccurrences(of: "\n", with: " / "))")
                 } catch { log("\(line) \(name): failed after \(ms()) ms") }
             }
+            if parts.count > 3 {
+                var memory = "", i = 0
+                while memory.count < Int(parts[3]) ?? 0 { i += 1; memory += "- Search in app \(i): open_app \"App \(i)\", tap \"Search\", type the words, press return\n" }
+                var told = turns
+                told[0].text += memory.isEmpty ? "" : Notes.rules + memory
+                await time("step", told, 768, ["reasoning": ["enabled": false]])
+                continue
+            }
             for _ in 0..<3 { await time("step", turns, 768, ["reasoning": ["enabled": false]]) }
             for _ in 0..<2 { await time("meant", heard, 60, ["reasoning": ["enabled": false], "response_format": ["type": "json_object"]]) }
             await time("check", doubt, 1200, ["reasoning": ["effort": "low"], "response_format": ["type": "json_object"]])
-        }
+        } }
         log("over")
     }
 
@@ -275,7 +286,7 @@ import UIKit
                 Task {
                     try? await Task.sleep(for: .seconds(after))
                     assistant.log("OWNER: \(parts[1])")
-                    if parts[1] == "stop" { assistant.stop() } else { assistant.add(parts[1]) }
+                    if parts[1] == "stop" { assistant.stop() } else if parts[1].hasPrefix("say:") { await assistant.voice?.pretend(String(parts[1].dropFirst(4))) } else { assistant.add(parts[1]) }
                 }
             }
         }

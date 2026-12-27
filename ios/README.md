@@ -106,8 +106,10 @@ Written to `Documents/script.txt`:
 - `ENCORE_CHECK`: with `ENCORE_CODE`, also have OpenRouter check that key
 - `ENCORE_WATCH`: measure the live screen video
 - `ENCORE_SHARE`: share the screen and check that the microphone goes on hearing. You have to allow Apple's panel
-- `ENCORE_CHANGE`: with `ENCORE_SCRIPT` or `ENCORE_ASK`, speak up during the task: `seconds|words`, one a line, or `seconds|stop`
-- `ENCORE_PACE`: time models on a made-up screen, one `model|service tier|reasoning effort` a line. Costs money
+- `ENCORE_CHANGE`: with `ENCORE_SCRIPT` or `ENCORE_ASK`, speak up during the task: `seconds|words`, one a line, or `seconds|stop`.
+  `seconds|say:words` replays them word by word, as if the microphone had heard them
+- `ENCORE_PACE`: time models on a made-up screen, one `model|service tier|reasoning effort` a line. Costs money.
+  A fourth part, such as `model|||6000`, times it with a made-up memory of that many characters
 
 Every task also writes how long its parts took to `Library/Application Support/Encore/timings.json`, the last 60 tasks. Only fixed words and
 numbers, never what was asked, typed or on screen.

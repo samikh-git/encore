@@ -30,7 +30,7 @@ enum Direct: Equatable {
     /// The ways the app may be called, best first, and what is still to do once it is open.
     case open([String], then: String?)
 
-    private static let polite = #"^(?:(?:hey|ok|okay|please|now|and|then|can you|could you|would you|will you|just|quickly)[ ,]+)+"#
+    private static let polite = #"^(?:(?:hey|ok|okay|please|now|and|then|can you|could you|would you|will you|just|quickly|no|nope|wait|actually|sorry|oops|i mean|i meant|hold on|never ?mind|instead)[ ,.!…]+)+"#
     private static let goHome = #"^(?:(?:go|take me|bring me|return|back|get)(?: back)?(?: to)? )?(?:the |my )?home(?: ?screen)?$"#
     private static let opening = #"^(?:open|launch|start|go to|switch to|bring up)(?: up)? (.+)$"#
     private static let joined = #"(?:,? and then |,? and |,? then |, )"#
@@ -41,6 +41,7 @@ enum Direct: Equatable {
         while let last = words.last, ".!?, …".contains(last) { words.removeLast() }
         func cut(_ pattern: String) { if let found = words.range(of: pattern, options: [.regularExpression, .caseInsensitive]) { words.removeSubrange(found) } }
         cut(polite)
+        cut(#"[ ,]+instead$"#)
         cut(#"[ ,]+(?:please|now|for me)$"#)
         func fits(_ pattern: String) -> Bool { words.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil }
         guard words.count < 400 else { return nil }

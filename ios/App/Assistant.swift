@@ -49,6 +49,8 @@ import UIKit
     private var arrival: (process: Int32, at: ContinuousClock.Instant)?
     private var last: (request: String, ending: String, at: ContinuousClock.Instant)?
     private var trace = Trace()
+    /// How often something was heard since the last task that wasn't meant for Encore.
+    private var passed = 0
     /// The app opened while the owner was still speaking.
     private var ahead: String?
     /// The app before was private, so no older picture may pass for this one.
@@ -99,10 +101,11 @@ import UIKit
         story = Story(request: goal, spoken: spoken)
         trace = Trace(spoken: spoken, model: (mind as? OpenRouter)?.model ?? "script")
         if let quietFor { trace.add("speech ended", quietFor) }
+        if passed > 0 { trace.add("heard before, not meant", passed); passed = 0 }
         // "and write to Anna", said right after "open Gmail", belongs to it.
         // Only the assistant gets this. For the safety check, what was asked before is no permission.
         var context = ""
-        if let last, .now - last.at < .seconds(30) {
+        if let last = before(within: 30) {
             context = "\nJust before this, the owner asked: \(last.request.prefix(200)). That ended: \(last.ending.prefix(80)). If the new words go on from there, take both together."
         }
         let island = voice?.island ?? Island()
@@ -164,15 +167,36 @@ import UIKit
 
     /// The owner adds or corrects something while Encore works. Whatever Encore is doing ends at once: waiting, thinking, a step it is
     /// checking, or a message it is about to send. A question about the old wish counts as answered with no.
-    func add(_ words: String, hint: String = "") {
+    func add(_ words: String, hint: String = "", quietFor: Int = 0) {
         if case .asking(let question) = phase, question.kind == .reply { return reply(words, to: question.id) }
         guard busy else { return }
         heard.append(hint.isEmpty ? words : words + "\n" + hint)
         steps.append("You: \(words)")
-        mark("owner spoke up", 0)
+        mark("owner spoke up", quietFor)
         if case .asking(let question) = phase, question.kind == .paused { return reply("yes", to: question.id) }
         cut?()
         reply(nil)
+    }
+    /// The first word of something the owner says while Encore works.
+    func ownerBegan() {
+        guard busy else { return }
+        mark("owner began to speak", 0)
+        if phase == .working { Task { [island] in await island?.show("Listening") } }
+    }
+    /// What was heard wasn't meant for Encore.
+    func ignored() { if busy { mark("heard, not meant", 0) } else { passed += 1 } }
+    /// The task that ended a moment ago.
+    func before(within seconds: Int) -> (request: String, ending: String, at: ContinuousClock.Instant)? {
+        last.flatMap { .now - $0.at < .seconds(seconds) ? $0 : nil }
+    }
+    /// Keeps still while the owner is saying something. What they say then ends the round, or it goes on. True when it had to wait.
+    @discardableResult private func listen() async throws -> Bool {
+        guard voice?.holds == true else { return false }
+        let began = ContinuousClock.now
+        defer { mark("held still", ms(since: began)) }
+        while voice?.holds == true { try await Task.sleep(for: .milliseconds(20)) }
+        try Task.checkCancellation()
+        return true
     }
     /// "Open Gmail and…": the app can already open while the owner goes on speaking. Only that, since it harms nothing.
     func getAhead(_ said: String) {
@@ -266,7 +290,9 @@ import UIKit
         switch plainly { case .home, .open(_, then: nil): break; default: await picture(driver) }
         if let plainly {
             switch try await round({ try await self.plainly(plainly, driver) }) {
-            case .some(.some(let done)) where !done.isEmpty && heard.isEmpty: return .done(done)
+            case .some(.some(let done)) where !done.isEmpty:
+                try await listen()
+                if heard.isEmpty { return .done(done) }
             case .some(.some): turns[1].text = "REQUEST: \(wish.first)\(context)\n\nEncore has already opened the app."
             case .some(.none): keepRunning(); early = away ? nil : mind.answer(turns)   // No app has that name, so it isn't that plain.
             case .none: anew = true
@@ -281,6 +307,12 @@ import UIKit
             // The owner spoke up, or opened Encore. What was under way has ended, so everything starts from what is on screen now.
             if anew || !heard.isEmpty {
                 let before = look
+                var opened = ""
+                // "No, open Calculator": it opens at once, and the AI goes on from there.
+                if heard.count == 1, let line = heard[0].split(separator: "\n").first.map(String.init), Heard.isChange(line), let quick = Direct.read(line),
+                   let worked = try await round({ try await self.plainly(quick, driver) }), worked != nil {
+                    opened = "\nEncore has already \(quick == .home ? "gone home" : "opened the app"). If that was all they want now, use done."
+                }
                 if away {
                     guard let fresh = try await round({ try await self.after(before, driver) }) else { anew = true; continue }
                     look = fresh
@@ -292,7 +324,7 @@ import UIKit
                     heard = []
                     wish.add(said)
                     story.lines.append("USER: \(said.prefix { $0 != "\n" })")
-                    words = Wish.changed(said)
+                    words = Wish.changed(said) + opened
                 }
                 forget(&turns)
                 if away, let look { turns.append(await turn(words, look)) } else { turns.append(Turn(role: .user, text: words)) }
@@ -311,7 +343,10 @@ import UIKit
                 }
                 continue
             }
-            if let ending = row.ending, heard.isEmpty { return ending }
+            if let ending = row.ending {
+                try await listen()   // "…no, the other one": the task isn't over while they say that.
+                if heard.isEmpty { return ending }
+            }
             if row.lines.isEmpty {
                 if !heard.isEmpty { continue }
                 lost += 1
@@ -623,6 +658,7 @@ import UIKit
             guard let app = await driver.app(named: name) else { return .told("There is no app named exactly \"\(name)\". Use its name on the Home Screen, or go home and look for it.") }
             guard !Safety.isPrivate(app) else { return .told("Blocked: Encore never opens that app. This step is the owner's.") }
             guard app != Bundle.main.bundleIdentifier else { return .told("That is Encore itself.") }
+            try await listen()
             guard let process = await driver.activate(app) else { return .told("iOS didn't open it.") }
             away = true
             for _ in 0..<35 {
@@ -632,6 +668,7 @@ import UIKit
             }
             return .told("It was opened but isn't in front yet.")
         case .home:
+            try await listen()
             let process = await driver.front() ?? 0
             guard await driver.send(.home, in: process) == .tapped else { return .told("That didn't work.") }
             away = true
@@ -726,6 +763,7 @@ import UIKit
         defer { mark("touch " + command.kind, ms(since: began)) }
         for input in inputs {
             try Task.checkCancellation()
+            if try await listen(), command.aims, let at, !(try await still(look, at, driver)) { return "Not done: the screen changed, so look again." }
             switch await driver.send(input, in: look.process) {
             case .tapped: continue
             case .wrongApp: return "Not done: another app came to the front. Look again."
