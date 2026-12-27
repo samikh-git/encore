@@ -1,0 +1,3 @@
+#!/bin/sh
+# Turned on with ./dev hooks. Quick checks only: tests run with ./dev check.
+exec "$(git rev-parse --show-toplevel)/dev" precommit

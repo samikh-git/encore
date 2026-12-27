@@ -1,0 +1,251 @@
+#!/usr/bin/env python3
+"""One command for working on Encore. Run ./dev for the list.
+
+Only the standard library, and Python 3.9, so it runs on a Mac before anything is installed.
+"""
+import argparse
+import os
+import pathlib
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = pathlib.Path(__file__).resolve().parent
+PARTS = ("python", "swift", "ios", "site")
+CLT = "/Library/Developer/CommandLineTools"
+
+# What each tool is for: (command, parts that need it, how to get it).
+TOOLS = (
+    ("uv", "python", "brew install uv"),
+    ("swift", "swift, ios", "xcode-select --install"),
+    ("xcodebuild", "ios", "Xcode 27, from the App Store"),
+    ("pnpm", "site", "brew install pnpm"),
+    ("xcodegen", "iPhone builds only", "brew install xcodegen"),
+    ("cargo", "iPhone builds only", "https://rustup.rs"),
+)
+
+# Staged files that must never be committed: private logs, backups, the app in use, keys.
+PRIVATE = re.compile(r"^(runs/|next/|app/build/)|(^|/)\.env(\.local)?$")
+SECRET = re.compile(
+    r"sk-or-v1-[0-9a-f]{32,}|sk-ant-[A-Za-z0-9_-]{32,}|sk-proj-[A-Za-z0-9_-]{32,}"
+    r"|gh[pousr]_[A-Za-z0-9]{36}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----"
+)
+
+
+def parts_for(paths):
+    """The parts whose checks cover these changed files."""
+    found = set()
+    for path in paths:
+        if path in ("install.sh", "ios/install.sh"):  # tests/test_install.py; the website serves install.sh
+            found |= {"python", "site" if path == "install.sh" else "ios"}
+        elif path.startswith("site/"):
+            found.add("site")
+        elif path.endswith(".md"):
+            continue
+        elif path.startswith("app/"):
+            found.add("swift")
+            if path.endswith("/KeyTransfer.swift"):  # also compiled into the iPhone app
+                found.add("ios")
+        elif path.startswith("ios/"):
+            found.add("ios")
+        elif path.startswith(("src/", "tests/", "base_tests/", "eyes/")) or path in ("dev", "pyproject.toml", "uv.lock", "config.toml"):
+            found.add("python")
+            if path in ("src/encore/words.py", "src/encore/safety.py"):
+                found.add("ios")
+    return [part for part in PARTS if part in found]
+
+
+def git(*args):
+    return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True, errors="replace")
+
+
+def changed_files():
+    """Files that differ from where this branch left main, committed or not."""
+    base = git("merge-base", "HEAD", "main").stdout.strip() or "HEAD"
+    changed = git("diff", "--name-only", "--no-renames", base)
+    new = git("ls-files", "--others", "--exclude-standard")
+    if changed.returncode or new.returncode:
+        sys.exit("git couldn't list the changes: " + (changed.stderr or new.stderr).strip())
+    return sorted(set(changed.stdout.split("\n") + new.stdout.split("\n")) - {""})
+
+
+def run(command, cwd=ROOT, env=None):
+    print("$ " + " ".join(command), flush=True)
+    try:
+        return subprocess.run(command, cwd=cwd, env={**os.environ, **(env or {})}).returncode == 0
+    except FileNotFoundError:
+        print(f"{command[0]} isn't installed. ./dev doctor says how to get it.")
+        return False
+
+
+def ran_tests(output):
+    """Swift can succeed without running anything, so look for the count."""
+    return re.search(r"Test run with [1-9]\d* tests?", output) is not None
+
+
+def check_python(args):
+    return run(["uv", "run", "--locked", "pytest", "-q", "-n", "3"])
+
+
+def check_swift(args):
+    command = ["swift", "test"]
+    env = dict(os.environ)
+    frameworks = CLT + "/Library/Developer/Frameworks"
+    if os.path.isdir(frameworks + "/Testing.framework"):
+        env["DEVELOPER_DIR"] = CLT
+        command += ["--disable-xctest", "--enable-swift-testing", "-Xswiftc", "-F", "-Xswiftc", frameworks]
+    if args.no_windows:
+        command += ["--skip", "FloatingWindow"]
+    print("$ " + " ".join(command), flush=True)
+    seen = []
+    try:
+        process = subprocess.Popen(command, cwd=ROOT / "app", env=env, stdout=subprocess.PIPE,
+                                   stderr=subprocess.STDOUT, text=True, errors="replace")
+    except FileNotFoundError:
+        print("swift isn't installed. ./dev doctor says how to get it.")
+        return False
+    for line in process.stdout:
+        sys.stdout.write(line)
+        seen.append(line)
+    if process.wait() != 0:
+        return False
+    if not ran_tests("".join(seen)):
+        print("Swift reported success but ran no tests.")
+        return False
+    return True
+
+
+def check_ios(args):
+    return run(["ios/Tests/run.sh"])
+
+
+def check_site(args):
+    site = ROOT / "site"
+    return run(["pnpm", "check"], cwd=site) and run(["pnpm", "build"], cwd=site)
+
+
+def part(name):
+    if name not in (*PARTS, "all"):
+        raise argparse.ArgumentTypeError(f"{name!r} isn't one of: {', '.join(PARTS)}, all")
+    return name
+
+
+def check(args):
+    if "all" in args.parts:
+        parts = list(PARTS)
+    else:
+        parts = list(dict.fromkeys(args.parts)) or parts_for(changed_files())
+    if not parts:
+        print("Nothing to check: no code changed. ./dev check all runs everything.")
+        return True
+    checks = {"python": check_python, "swift": check_swift, "ios": check_ios, "site": check_site}
+    results = []
+    for part in parts:  # one after another, and all of them, so one failure doesn't hide another
+        print(f"\n== {part}", flush=True)
+        results.append((part, checks[part](args)))
+    print("\n" + "\n".join(f"{'ok  ' if passed else 'FAIL'}  {part}" for part, passed in results))
+    return all(passed for _, passed in results)
+
+
+def doctor(args):
+    for tool, parts, how in TOOLS:
+        path = shutil.which(tool)
+        print(f"{'ok     ' if path else 'missing'}  {tool:11} {parts:19} {'' if path else how}".rstrip())
+    return True
+
+
+def setup(args):
+    done = run(["uv", "sync", "--locked"])
+    if shutil.which("pnpm"):
+        done = run(["pnpm", "install", "--frozen-lockfile"], cwd=ROOT / "site") and done
+    else:
+        print("No pnpm, so the website's packages were left out.")
+    print()
+    doctor(args)
+    if done:
+        print("\nNext: ./dev check all. To check commits before they are made: ./dev hooks")
+    return done
+
+
+def build(args):
+    """Builds the Mac app into a throwaway folder. The app in use stays as it is."""
+    with tempfile.TemporaryDirectory() as out:  # removed, so macOS never finds a second Encore.app
+        done = run(["app/scripts/bundle.sh"], env={"SKYDIVE_BUNDLE_OUT": out, "SKYDIVE_SKIP_BRAIN_JSON": "1"})
+    if done:
+        print("The app builds. The copy was removed.")
+    return done
+
+
+def hooks(args):
+    if args.off:
+        git("config", "--unset", "core.hooksPath")
+        print("Commit checks are off.")
+        return True
+    current = git("config", "core.hooksPath").stdout.strip()
+    if current not in ("", ".githooks"):
+        print(f"This repository already uses hooks from {current}, so nothing was changed.")
+        return False
+    done = git("config", "core.hooksPath", ".githooks").returncode == 0
+    if done:
+        print("Commit checks are on, for everyone who commits from this folder. ./dev hooks --off turns them off.")
+    return done
+
+
+def staged_problems():
+    """Why the staged changes shouldn't be committed. Never repeats a key."""
+    names = git("diff", "--cached", "--name-only", "--no-renames", "--diff-filter=ACM").stdout.split("\n")
+    problems = [f"{name}: private, keep it out of git" for name in names if PRIVATE.search(name)]
+    name = ""
+    for line in git("diff", "--cached", "--no-renames", "--unified=0", "--no-color", "--no-ext-diff",
+                    "--src-prefix=a/", "--dst-prefix=b/").stdout.split("\n"):
+        if line.startswith("+++ "):
+            name = line[6:]
+        elif line.startswith("+") and SECRET.search(line):
+            problems.append(f"{name}: looks like it has a key or password in it")
+    if {"src/encore/words.py", "ios/Brain/Words.swift"} & set(names):
+        if subprocess.run([sys.executable, "ios/Tools/words.py", "--check"], cwd=ROOT).returncode:
+            problems.append("ios/Brain/Words.swift: run python3 ios/Tools/words.py and stage it")
+    if {"pyproject.toml", "uv.lock"} & set(names) and shutil.which("uv"):
+        if not run(["uv", "lock", "--check"]):
+            problems.append("uv.lock: run uv lock and stage it")
+    return list(dict.fromkeys(problems))
+
+
+def precommit(args):
+    problems = staged_problems()
+    if problems:
+        print("Not committed:\n  " + "\n  ".join(problems) + "\nIf this is wrong: git commit --no-verify")
+    return not problems
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="./dev", description="Set up, check and build Encore.")
+    commands = parser.add_subparsers(metavar="command")
+
+    def add(name, action, text):
+        command = commands.add_parser(name, help=text, description=text)
+        command.set_defaults(action=action)
+        return command
+
+    add("setup", setup, "install the Python and website packages")
+    add("doctor", doctor, "list the tools and what needs them")
+    checking = add("check", check, "test what you changed, or the parts you name")
+    checking.add_argument("parts", nargs="*", type=part, metavar="part",
+                          help="python, swift, ios, site or all (default: what changed since main)")
+    checking.add_argument("--no-windows", action="store_true", help="skip the Swift tests that open real windows")
+    add("build", build, "check that the Mac app builds, without touching the one in use")
+    add("hooks", hooks, "check every commit for keys, private files and stale generated files").add_argument(
+        "--off", action="store_true", help="turn the commit checks off")
+    add("precommit", precommit, "what the commit hook runs")
+
+    args = parser.parse_args(argv)
+    if not hasattr(args, "action"):
+        parser.print_help()
+        return 0
+    return 0 if args.action(args) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

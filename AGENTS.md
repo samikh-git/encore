@@ -15,7 +15,7 @@ This file has only what the code doesn't tell you.
 
 ## Test
 
-Run the lines for the parts you changed, from the project folder.
+`./dev check` runs what your changes need. It is these lines; run them from the project folder.
 
 ```bash
 uv run pytest -q -n 3
