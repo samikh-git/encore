@@ -1,8 +1,12 @@
 ---
 import Example from '../components/Example.astro';
+import Footer from '../components/Footer.astro';
 import Sign from '../components/Sign.astro';
 import Page from '../layouts/Page.astro';
-import { description, repo } from '../site';
+import { day, posts } from '../posts';
+import { description } from '../site';
+
+const latest = (await posts()).slice(0, 3);
 
 const notes = [
 	['How to', 'Export a page as PDF in Safari: File menu, Export as PDF, press return.'],
@@ -11,17 +15,16 @@ const notes = [
 	['Avoid', "Don't scroll for a setting. Use the search field in System Settings."],
 ];
 
-// The size of the circle is how freely Encore acts, as a part of the column.
-const safety: [string, number, string[]][] = [
-	['Does it', 1, ['Clicks and scrolls', 'Types text', 'Opens apps']],
-	['Waits 3 seconds', 0.5, ['Sends what you asked it to send']],
-	['Asks you', 0.2, ['Pays', 'Deletes for good', 'Changes security settings', "Sends what you didn't ask for"]],
-	['Never', 0, ['Types passwords', 'Runs commands']],
+const safety: [string, string[]][] = [
+	['Does it', ['Clicks and scrolls', 'Types text', 'Opens apps']],
+	['Waits 3 seconds', ['Sends what you asked it to send']],
+	['Asks you', ['Pays', 'Deletes for good', 'Changes security settings', "Sends what you didn't ask for"]],
+	['Never', ['Types passwords', 'Runs commands']],
 ];
 
 const accessibility = [
 	['Voice', 'Say what you want done. Encore does the clicking and typing.'],
-	['Three keys', 'Encore suggests two things to do. Press 1 or 2, or 3 for other suggestions, apps and letters.'],
+	['Three keys', 'Encore suggests two things to do. Press 1 or 2 to pick one, or 3 for more suggestions, apps and letters.'],
 	[
 		'Eyes',
 		"Look at a suggestion until it fills up. This uses the Mac's camera. At first, and after a break, you also need a key or the mouse.",
@@ -35,7 +38,7 @@ const privacy = [
 		'Encore sends pictures of it to your AI model while it works or listens. The copies on your Mac are deleted after about an hour.',
 	],
 	['Your voice', 'Your Mac turns speech into text itself, unless you set up OpenAI Realtime or another speech service.'],
-	['Your face', 'You can pick with your eyes. The camera pictures are read on your Mac and dropped at once.'],
+	['Your face', 'If you pick with your eyes, the camera pictures are read on your Mac and dropped at once.'],
 	[
 		'Private apps and websites',
 		"Encore leaves them out of its pictures and doesn't read, click or type in them. Password managers are on the list from the start.",
@@ -72,17 +75,16 @@ const privacy = [
 		<section id="safety">
 			<div class="grid">
 				<h2>Safety</h2>
-				<p class="intro">If a button is unclear, a second AI check looks at it. Both checks can be wrong.</p>
+				<p class="intro">Fixed rules check every step. If a button is unclear, a second AI check looks at it. Both can be wrong.</p>
 				{
-					safety.map(([what, size, items]) => (
-						<div class="freedom">
+					safety.map(([what, items]) => (
+						<div>
 							<h3>{what}</h3>
 							<ul>
 								{items.map((item) => (
 									<li>{item}</li>
 								))}
 							</ul>
-							<i style={`width: ${size * 100}%`} aria-hidden="true" />
 						</div>
 					))
 				}
@@ -121,17 +123,27 @@ const privacy = [
 				<p class="more"><a href="/privacy/">How privacy works</a></p>
 			</div>
 		</section>
+
+		<section id="blog">
+			<div class="grid">
+				<h2>Blog</h2>
+				{
+					latest.map((post) => (
+						<article>
+							<h3>
+								<a href={`/blog/${post.id}/`}>{post.data.title}</a>
+							</h3>
+							<p class="date">{day(post.data.date)}</p>
+							<p>{post.data.summary}</p>
+						</article>
+					))
+				}
+				<p class="more"><a href="/blog/">All posts</a></p>
+			</div>
+		</section>
 	</main>
 
-	<footer class="grid">
-		<p>{repo ? <a href={repo}>Get the code</a> : 'Encore'}</p>
-		<p>In testing on one Mac.<br />There is an early iPhone version.</p>
-		<p>
-			Built on <a href="https://github.com/MiG-NJU/MiniSkydive">MiniSkydive</a>.<br />The iPhone version uses parts
-			of <a href="https://github.com/PallavAg/mobile-dive">Mobile Dive</a>.
-		</p>
-		<p>Apache License 2.0</p>
-	</footer>
+	<Footer />
 </Page>
 
 <style>
@@ -164,25 +176,8 @@ const privacy = [
 		margin-top: -1.5rem;
 	}
 
-	/* The circles stand on one line, whatever the length of the list above them. */
-	.freedom {
-		display: flex;
-		flex-direction: column;
-	}
-
-	.freedom i {
-		aspect-ratio: 1;
-		border-radius: 50%;
-		background: var(--text);
-	}
-
-	.freedom ul {
-		flex-grow: 1;
-		padding-bottom: 2.5rem;
-	}
-
-	footer {
-		padding: var(--sheet) var(--margin) var(--margin);
+	.date {
+		color: var(--quiet);
 	}
 
 	@media (max-width: 52rem) {

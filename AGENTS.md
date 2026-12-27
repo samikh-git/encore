@@ -1,7 +1,7 @@
 # Encore
 
 Encore is an agent that controls a Mac or an iPhone for its owner: it looks at the screen, listens, clicks and types. It is built on
-MiniSkydive. [README.md](README.md) explains how the parts fit together, the safety rules and the features. Read it before changing behaviour.
+MiniSkydive. [README.md](README.md) is the overview, and [docs/](docs/README.md) explains each part. Read the page for a part before changing it.
 This file has only what the code doesn't tell you.
 
 ## Where things are
@@ -10,6 +10,7 @@ This file has only what the code doesn't tell you.
 - `app/`: the Mac app, in Swift. Its modules are still called `MiniSkydive…`.
 - `ios/`: the iPhone app. It runs on the phone alone, without the Mac or the Python. See `ios/README.md`; `ios/PLAN.md` says what is proven.
 - `eyes/`: the separate program that reads eye movements. `site/`: the website, with its own `AGENTS.md`.
+- `docs/`: the detailed documentation. The README is the short version. `assets/`: the README's header.
 - `tests/`: Encore's tests. `base_tests/`: MiniSkydive's.
 - `next/`, `runs/`, `app/build/`: ignored by git. They hold backups, private logs and the app in use. Don't clean them up.
 
@@ -63,7 +64,7 @@ xcrun devicectl device install app --device <device> build/signed/Build/Products
 - `src/encore/words.py` and `ios/Brain/Words.swift`: run `python3 ios/Tools/words.py`, don't edit the Swift file.
 - `src/encore/safety.py` and `ios/Brain/Safety.swift`: the same rules on both.
 - `pyproject.toml` and `uv.lock`: run `uv lock`. Use uv, never pip.
-- Behaviour and its documentation: `README.md`, `ios/README.md`, and the site's pages, whose numbers come from the code.
+- Behaviour and its documentation: `README.md`, the pages in `docs/`, `ios/README.md`, and the site's pages, whose numbers come from the code.
 - In files from MiniSkydive or Mobile Dive, the first lines must say that Encore changed them. See `NOTICE`.
 
 ## Decisions already made

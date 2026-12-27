@@ -47,11 +47,17 @@ public struct SpotTest: Equatable, Sendable {
     private let before: Report?
 
     public init(width: Double, height: Double, before: Report? = nil) {
+        var luck = SystemRandomNumberGenerator()
+        self.init(width: width, height: height, before: before, luck: &luck)
+    }
+
+    /// `luck` draws the order. A test brings its own, so that a run can be repeated.
+    init(width: Double, height: Double, before: Report? = nil, luck: inout some RandomNumberGenerator) {
         (self.width, self.height) = (width, height)
         self.before = before
         var all: [Spot] = []
         for _ in 0..<Self.rounds {
-            var round = Spot.allCases.shuffled()
+            var round = Spot.allCases.shuffled(using: &luck)
             if round.first == all.last { round.swapAt(0, 1) }
             all += round
         }

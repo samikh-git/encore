@@ -1,0 +1,61 @@
+---
+// The same footer on every page: what Encore is, the pages, the projects it is built on, then the licence.
+import { description, details, install, repo } from '../site';
+---
+
+<footer>
+	<div class="grid">
+		<div>
+			<h3><a href="/">Encore</a></h3>
+			<p>{description}</p>
+			<p class="quiet">In testing on one Mac.<br />There is an early iPhone version.</p>
+		</div>
+		<nav aria-label="How it works">
+			<h3>How it works</h3>
+			<ul>{details.map((d) => <li><a href={d.href}>{d.name}</a></li>)}</ul>
+		</nav>
+		<nav aria-label="Project">
+			<h3>Project</h3>
+			<ul>
+				{install && <li><a href="/install/">Install</a></li>}
+				<li><a href="/blog/">Blog</a></li>
+				{repo && <li><a href={repo}>Code</a></li>}
+			</ul>
+		</nav>
+		<div>
+			<h3>Built on</h3>
+			<ul>
+				<li><a href="https://github.com/MiG-NJU/MiniSkydive">MiniSkydive</a></li>
+				<li><a href="https://github.com/PallavAg/mobile-dive">Mobile Dive</a>, for iPhone</li>
+			</ul>
+		</div>
+	</div>
+	<p class="legal quiet">
+		© 2026 Encore · Apache License 2.0 · Built by <a href="https://github.com/samikh-git">samikh-git</a>
+	</p>
+</footer>
+
+<style>
+	footer {
+		padding: var(--sheet) var(--margin) var(--margin);
+	}
+
+	.grid > * {
+		display: grid;
+		align-content: start;
+		gap: 0.5rem;
+	}
+
+	ul {
+		display: grid;
+		gap: 0.25rem;
+	}
+
+	.quiet {
+		color: var(--quiet);
+	}
+
+	.legal {
+		margin-top: 4rem;
+	}
+</style>

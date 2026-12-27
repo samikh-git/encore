@@ -1,7 +1,7 @@
 ---
 // A page that explains one part in full: a shape on the left, the name on the right, then the parts one below the other.
+import Footer from '../components/Footer.astro';
 import Page from './Page.astro';
-import { details } from '../site';
 
 interface Props {
 	name: string;
@@ -9,7 +9,6 @@ interface Props {
 	caption: string;
 }
 const { name, intro, caption } = Astro.props;
-const others = details.filter((d) => d.name !== name);
 ---
 
 <Page title={`${name}, Encore`} description={intro}>
@@ -26,10 +25,7 @@ const others = details.filter((d) => d.name !== name);
 
 	<main><slot /></main>
 
-	<footer class="grid">
-		<p><a href="/">Encore</a></p>
-		{others.map((d) => <p><a href={d.href}>{d.name}</a></p>)}
-	</footer>
+	<Footer />
 </Page>
 
 <style>
@@ -56,10 +52,6 @@ const others = details.filter((d) => d.name !== name);
 		display: grid;
 		gap: clamp(4rem, 7vw, 6.5rem);
 		padding: clamp(4rem, 8vw, 8rem) var(--margin) 0;
-	}
-
-	footer {
-		padding: var(--sheet) var(--margin) var(--margin);
 	}
 
 	@media (max-width: 52rem) {

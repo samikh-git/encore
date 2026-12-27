@@ -1,0 +1,77 @@
+---
+import { render } from 'astro:content';
+import Footer from '../../components/Footer.astro';
+import Page from '../../layouts/Page.astro';
+import { day, posts } from '../../posts';
+
+export async function getStaticPaths() {
+	return (await posts()).map((post) => ({ params: { id: post.id }, props: { post } }));
+}
+
+const { post } = Astro.props;
+const { Content } = await render(post);
+---
+
+<Page title={`${post.data.title}, Encore`} description={post.data.summary}>
+	<header class="grid">
+		<p><a href="/blog/">Blog</a></p>
+		<div class="title">
+			<h1>{post.data.title}</h1>
+			<p class="date">
+				<time datetime={post.data.date.toISOString().slice(0, 10)}>{day(post.data.date)}</time>
+			</p>
+		</div>
+	</header>
+
+	<main class="grid">
+		<article class="text"><Content /></article>
+	</main>
+
+	<Footer />
+</Page>
+
+<style>
+	header {
+		padding: var(--margin);
+	}
+
+	.title {
+		grid-column: 2 / -1;
+		display: grid;
+		gap: 1rem;
+	}
+
+	.date {
+		color: var(--quiet);
+	}
+
+	main {
+		padding: clamp(4rem, 8vw, 8rem) var(--margin) 0;
+	}
+
+	.text {
+		grid-column: 2 / -1;
+		max-width: 40rem;
+	}
+
+	.text > :global(* + *) {
+		margin-top: 1em;
+	}
+
+	/* Justified at the owner's request; hyphens keep the gaps between words even. */
+	.text > :global(p) {
+		text-align: justify;
+		hyphens: auto;
+	}
+
+	.text > :global(h2) {
+		margin-top: 2.5rem;
+	}
+
+	@media (max-width: 52rem) {
+		.title,
+		.text {
+			grid-column: 1 / -1;
+		}
+	}
+</style>

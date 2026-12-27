@@ -6,7 +6,7 @@ import Detail from '../layouts/Detail.astro';
 const checks = [
 	['Did you ask?', 'Without a request from you, Encore may speak but not click or type. So a change on screen can’t set it to work by itself, unless you asked it to watch for one.'],
 	['Is it still your app?', 'If you switched to another app, Encore waits up to 8 seconds for you to come back. Otherwise the step is dropped.'],
-	['Is it going in circles?', '12 clicks on one spot without looking, and it has to look again. 40 in one task, and the task ends.'],
+	['Is it going in circles?', 'After 12 clicks on one spot without looking, it has to look again. After 40 in one task, the task ends.'],
 	['Is the app there?', 'Keys meant for an app that is still opening wait up to 5 seconds until it is in front.'],
 	['Is it private?', 'A click or key that would land in a private app or website is blocked.'],
 	['What does it do?', 'Fixed rules read the name of the button, the key or the link, and decide.'],
@@ -20,13 +20,13 @@ const outcomes = [
 	['Checks again', 'Buttons such as OK, Delete, Reply or Install, and controls without a name.'],
 	['Waits 3 seconds', 'Sending, posting or publishing that you asked for. Encore says what is about to go out. Stop or Esc cancels.'],
 	['Asks you', 'Paying, deleting for good, security settings, and sending you didn’t ask for.'],
-	['Blocks', 'Links that carry private details, files opened as apps or links, and Encore’s own question window. It may look for another way.'],
+	['Blocks', 'Links that carry private details, files opened as apps or links, and Encore’s own question window. Encore may then look for another way.'],
 	['Leaves it to you', 'Passwords, codes, and commands in a terminal. The task ends there.'],
 ];
 
 const second = [
 	['Harmless', 'It goes ahead.'],
-	['Sends', 'If you asked for it, 3 seconds’ notice. If not, it asks you.'],
+	['Sends', 'If you asked for it, it waits 3 seconds. If not, it asks you.'],
 	['Deletes, but can be undone', 'If you asked for it, it goes ahead. If not, it asks you.'],
 	['Signs out, installs, overwrites', 'If you asked for it, it goes ahead. If not, it asks you.'],
 	['Pays', 'It asks you, always.'],
@@ -55,7 +55,7 @@ const bars = Array.from({ length: 9 });
 		<Facts rows={checks} numbered />
 		<p>
 			The rules are code. They don't depend on the model following its instructions, and they are the same for a step
-			from memory. Only one action is checked at a time, so nothing else can click while a question is open.
+			taken from memory. Only one action is checked at a time, so nothing else can click while a question is open.
 		</p>
 	</Part>
 
@@ -83,12 +83,12 @@ const bars = Array.from({ length: 9 });
 		<p>
 			The second check is a separate request to the model that starts from nothing. It gets your request, the action, the
 			name of the app and control, and a screenshot with a red ring where the click would land. It gets nothing the agent
-			said, planned or read, so a page has to fool both of them. It can still see that page, and is told to treat its text as data.
+			said, planned or read, so a page would have to fool both. The check still sees the page, and is told to treat its text as data.
 		</p>
 		<p>It names one effect, and says whether your request asked for it. A program decides what follows:</p>
 		<Facts rows={second} />
 		<p>
-			It has 12 seconds. In one task, a harmless answer for the same button in the same place is remembered, so you don't
+			It has 12 seconds. Within one task, a harmless verdict for the same button in the same place is remembered, so you don't
 			wait twice.
 		</p>
 	</Part>
@@ -99,8 +99,8 @@ const bars = Array.from({ length: 9 });
 			for 30 seconds, means no. A no ends the task, and Encore is told not to try another way.
 		</p>
 		<p>
-			A request you chose from suggestions was worded by Encore, and you may have picked it by mistake. So sending and
-			deleting always ask first there.
+			A request you chose from suggestions was worded by Encore, and you may have picked it by mistake. So for those, sending
+			and deleting always ask first.
 		</p>
 	</Part>
 
@@ -108,7 +108,7 @@ const bars = Array.from({ length: 9 });
 		<p>
 			A web page can try to make an agent open a link that carries what is on your screen to a stranger. So Encore compares
 			every link with your request. A link with an email address, a key or a password that you didn't mention is blocked. A
-			link with a lot of other text you didn't mention goes to the second check. Known search sites may carry more.
+			link with a lot of other text you didn't mention goes to the second check. Links to known search sites may carry more.
 		</p>
 	</Part>
 

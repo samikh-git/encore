@@ -3,6 +3,18 @@ import Foundation
 import Testing
 @testable import MiniSkydiveKit
 
+/// The same numbers every run (SplitMix64), so that the order of the places is too.
+private struct Luck: RandomNumberGenerator {
+    var state: UInt64
+    mutating func next() -> UInt64 {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+        return z ^ (z >> 31)
+    }
+}
+
 private extension Sitter {
     static let far: [Spot: ScreenPoint] = [.farUp: .init(x: 0, y: -260), .farLeft: .init(x: -420, y: 110), .farRight: .init(x: 420, y: 110), .keyboard: .init(x: 0, y: 330)]
 
@@ -27,6 +39,17 @@ private extension Sitter {
 struct SpotTestTests {
     static func anyone(_ seed: UInt64) -> Sitter { Sitter.anyone(seed, trembles: 0.0015) }
 
+    static func screen(_ seed: UInt64, before: SpotTest.Report? = nil) -> SpotTest {
+        var luck = Luck(state: seed)
+        return SpotTest(width: 344, height: 223, before: before, luck: &luck)
+    }
+
+    @Test("The same luck draws the same order, so a failing run can be repeated")
+    func repeatable() {
+        #expect(Self.screen(3).order == Self.screen(3).order)
+        #expect(Self.screen(3).order != Self.screen(4).order)
+    }
+
     @Test("Every spot comes three times, never twice in a row, and it takes under a minute and a half")
     func order() {
         for _ in 0..<50 {
@@ -39,7 +62,7 @@ struct SpotTestTests {
 
     @Test("The place isn't told until the middle has been measured, or the eyes leave too early")
     func notTooEarly() {
-        var me = Self.anyone(1), test = SpotTest(width: 344, height: 223), t = 0.0, told = 0
+        var me = Self.anyone(1), test = Self.screen(1), t = 0.0, told = 0
         test.begin(at: t)
         while test.isRunning {
             if case .middle = test.step { #expect(test.spot == nil) } else { told += 1 }
@@ -50,7 +73,7 @@ struct SpotTestTests {
 
     @Test("A recording of the first version, which told it too early, isn't used as the test before")
     func oldRecording() throws {
-        var me = Self.anyone(2), test = SpotTest(width: 344, height: 223)
+        var me = Self.anyone(2), test = Self.screen(2)
         me.take(&test)
         var old = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(test.report)) as? [String: Any])
         #expect(old.removeValue(forKey: "version") != nil)
@@ -61,7 +84,7 @@ struct SpotTestTests {
     @Test("The best pair and the best three are told apart nearly always, for 40 people")
     func finds() throws {
         for seed in 1...40 as ClosedRange<UInt64> {
-            var me = Self.anyone(seed), test = SpotTest(width: 344, height: 223)
+            var me = Self.anyone(seed), test = Self.screen(seed)
             me.take(&test)
             let found = try #require(test.result)
             #expect(found.pair.right >= 0.95 && found.three.right >= 0.9 && found.pair.isReliable && found.three.isReliable, "person \(seed): \(found.pair) \(found.three)")
@@ -72,7 +95,7 @@ struct SpotTestTests {
     @Test("When the camera can't see sideways looks, none is recommended, for 40 people")
     func blindSideways() throws {
         for seed in 1...40 as ClosedRange<UInt64> {
-            var me = Self.anyone(seed), other = Self.anyone(seed + 100), test = SpotTest(width: 344, height: 223)
+            var me = Self.anyone(seed), other = Self.anyone(seed + 100), test = Self.screen(seed)
             me.take(&test) { _, s in
                 var s = s
                 s.iris![0] = 0.01 + other.random() * 0.01; s.iris![2] = 0.01 + other.random() * 0.01
@@ -87,7 +110,7 @@ struct SpotTestTests {
 
     @Test("A spot where the eyes can't be seen counts as missed, and the test goes on")
     func shutEyes() throws {
-        var me = Self.anyone(5), test = SpotTest(width: 344, height: 223)
+        var me = Self.anyone(5), test = Self.screen(5)
         me.take(&test) { spot, s in spot == .farUp ? nil : s }
         let found = try #require(test.result), up = try #require(found.lines.first { $0.spot == .farUp })
         #expect(up.right == 0 && up.clear == 0 && found.lines.last?.spot == .farUp)
@@ -97,7 +120,7 @@ struct SpotTestTests {
     @Test("Eyes that hardly move recommend nothing with confidence, for 40 people")
     func stillEyes() throws {
         for seed in 1...40 as ClosedRange<UInt64> {
-            var me = Self.anyone(seed), still = Self.anyone(seed), test = SpotTest(width: 344, height: 223)
+            var me = Self.anyone(seed), still = Self.anyone(seed), test = Self.screen(seed)
             me.take(&test) { _, _ in still.look(ScreenPoint(x: 0, y: 100)) }
             let found = try #require(test.result)
             #expect(found.pair.right < 0.8 && !found.pair.isReliable && !found.three.isReliable, "person \(seed): \(found.pair)")
@@ -108,13 +131,13 @@ struct SpotTestTests {
     func laterSitting() throws {
         var right = 0
         for seed in 1...40 as ClosedRange<UInt64> {
-            var me = Self.anyone(seed), first = SpotTest(width: 344, height: 223)
+            var me = Self.anyone(seed), first = Self.screen(seed)
             me.take(&first)
             let saved = try JSONDecoder().decode(SpotTest.Report.self, from: JSONEncoder().encode(first.report))
             #expect(saved == first.report)
             me.at = (me.at.x + me.random() * 30, me.at.up + me.random() * 25, me.at.away + me.random() * 60)
             me.squint.up += me.random() * 0.06
-            var second = SpotTest(width: 344, height: 223, before: saved)
+            var second = Self.screen(seed + 1000, before: saved)
             me.take(&second)
             let found = try #require(second.result)
             #expect(found.lines.allSatisfy { $0.later != nil })
@@ -125,7 +148,7 @@ struct SpotTestTests {
 
     @Test("Without a face it stops and says so")
     func nobody() {
-        var test = SpotTest(width: 344, height: 223), t = 0.0
+        var test = Self.screen(1), t = 0.0
         test.begin(at: t)
         while test.isRunning, t < 60 { t += 0.05; test.feed(nil, at: t) }
         guard case .failed = test.step else { Issue.record("\(test.step)"); return }

@@ -1,0 +1,47 @@
+---
+// One line for Terminal, with a button that copies it.
+interface Props {
+	line: string;
+}
+const { line } = Astro.props;
+---
+
+<div>
+	<code>{line}</code>
+	<button type="button">Copy</button>
+</div>
+
+<script>
+	for (const button of document.querySelectorAll<HTMLButtonElement>('code + button')) {
+		button.addEventListener('click', async () => {
+			await navigator.clipboard.writeText(button.previousElementSibling!.textContent!);
+			button.textContent = 'Copied';
+			setTimeout(() => (button.textContent = 'Copy'), 2000);
+		});
+	}
+</script>
+
+<style>
+	div {
+		display: grid;
+		justify-items: start;
+		gap: 0.75rem;
+		margin: 0.5rem 0;
+	}
+
+	code {
+		font: inherit;
+		font-weight: 700;
+		overflow-wrap: anywhere;
+		user-select: all;
+	}
+
+	button {
+		font: inherit;
+		color: var(--paper);
+		background: var(--text);
+		border: 0;
+		padding: 0.4rem 1rem;
+		cursor: pointer;
+	}
+</style>

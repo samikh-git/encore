@@ -18,7 +18,7 @@ const stays = [
 	['What Encore typed', 'Only its length is kept, unless the text was already in your request.'],
 	['API keys', 'In the macOS Keychain. A key only goes to the address it was entered for.'],
 	['Eye movements', 'A short list of numbers that says how your eyes look to the camera. No pictures.'],
-	['Pick mode', 'What was suggested, what you picked, and in which app. In the activity log.'],
+	['Pick mode', 'What was suggested, what you picked, and in which app, kept in the activity log.'],
 ];
 ---
 
@@ -42,8 +42,8 @@ const stays = [
 
 	<Part name="Who gets it">
 		<p>
-			OpenRouter passes requests on to other companies, and some may keep them or train on them. Private providers, in
-			Settings, Model, asks for only those that do neither. It is off until you turn it on, and not every model is available
+			OpenRouter passes requests on to other companies, and some may keep them or train on them. The Private providers
+			setting, in Settings, Model, asks for only those that do neither. It is off until you turn it on, and not every model is available
 			that way.
 		</p>
 		<p>
@@ -58,7 +58,7 @@ const stays = [
 
 	<Part name="Private apps">
 		<p>
-			A private app is left out when macOS makes the picture, so it is never in it. The names of its buttons aren't read
+			macOS leaves a private app out when it makes the picture, so it never appears in it. The names of its buttons aren't read
 			either, and a click or key that would land in it is blocked. These are on the list from the start: Passwords, Keychain
 			Access, 1Password, Bitwarden, KeePassXC, Proton Pass and Enpass.
 		</p>
@@ -87,8 +87,8 @@ const stays = [
 			turned into numbers on your Mac and dropped.
 		</p>
 		<p>
-			Google's software does the measuring. It normally reports usage figures to Google and has no switch for that. So Encore
-			runs it as a separate program that macOS gives no network and no way to write files. It tests the block when it starts,
+			Google's software does the measuring. It normally reports usage figures to Google and has no switch to turn that off. So
+			Encore runs it as a separate program that macOS allows no network and no file writing. It tests that block when it starts,
 			and refuses to run without it.
 		</p>
 	</Part>

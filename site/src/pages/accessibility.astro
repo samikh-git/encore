@@ -5,7 +5,7 @@ import Detail from '../layouts/Detail.astro';
 
 const keys = [
 	['⌥ Space', 'Show or hide Encore'],
-	['⌃ Space', 'Turn Live, which listens, on or off'],
+	['⌃ Space', 'Turn Live listening on or off'],
 	['⌥ P', 'Open the suggestions, once Pick mode is on'],
 	['1, 2, 3', 'Pick the first one, the second one, or Neither'],
 	['Esc', 'Stop the task, or close the suggestions'],
@@ -13,9 +13,9 @@ const keys = [
 ];
 
 const path = [
-	['Two suggestions', 'Complete requests, such as “Reply to this email”. Neither shows others, some of them in groups.'],
-	['Which app', 'Two apps at a time, six at most: first the ones that are open, then those you use, then the rest.'],
-	['Letters', 'The alphabet in halves, until one letter is left. After each letter Encore shows requests with a word that begins like that, and what you spelled so far.'],
+	['Two suggestions', 'Whole requests, such as “Reply to this email”. Neither shows more, some of them in groups.'],
+	['Which app', 'Two apps at a time, six at most: open apps first, then the ones you use, then the rest.'],
+	['Letters', 'The alphabet, split in half until one letter is left. After each letter Encore shows what you have spelled so far, and requests with a word that starts that way.'],
 	['Do it', 'The last screen shows the request once more, with Do it and Back. Nothing runs before Do it.'],
 ];
 
@@ -29,9 +29,9 @@ const habits = [
 const eyes = [
 	['Camera', 'Up to 20 pictures a second. macOS finds the nearest face, so someone behind you can’t pick.'],
 	['Eyes', 'Google’s Face Landmarker measures the corners, lids and iris of each eye. A picture becomes 20 numbers and is dropped.'],
-	['Direction', 'How far the iris is from the middle of the eye, and the model’s own guess. The middle of the last five readings counts.'],
-	['Rest', 'You never sit in exactly the same place. Encore follows where your eyes rest on the screen, over the last ten seconds, and measures from there.'],
-	['Past the edge', 'A look counts from six tenths of how far you usually look. If your eyes move widely while you read, it takes more.'],
+	['Direction', 'How far the iris is from the middle of the eye, and the model’s own guess. The median of the last five readings counts.'],
+	['Rest', 'You never sit in exactly the same place, so Encore follows where your eyes have rested on the screen over the last ten seconds, and measures from there.'],
+	['Past the edge', 'A look counts once it reaches six tenths of how far you usually look. If your eyes move widely while you read, it takes more.'],
 	['Hold', 'The choice fills up in 1.2 seconds, and Do it in 1.8. Then you hear a sound. Looking back for a quarter of a second cancels. A blink doesn’t.'],
 ];
 ---
@@ -49,12 +49,13 @@ const eyes = [
 
 	<Part name="Voice">
 		<p>
-			With Live on, a small program on your Mac listens for speech. A second one, SenseVoice, turns it into text there too.
-			You download it once, 239 MB. The sound isn't sent anywhere, unless you choose OpenAI Realtime or another speech service.
+			With Live on, a small program on your Mac listens for speech, and a second one, SenseVoice, turns it into text, also
+			on your Mac. SenseVoice is a one-time download of 239 MB. The sound isn't sent anywhere unless you choose OpenAI
+			Realtime or another speech service.
 		</p>
 		<p>
-			Encore starts before you finish. While you are still speaking it may do something harmless, such as opening the app
-			you named. The rest waits until you have been silent for 0.3 seconds.
+			Encore starts before you finish speaking. It may already do something harmless, such as opening the app you named.
+			The rest waits until you have been silent for 0.3 seconds.
 		</p>
 		<p>
 			You can type every request too, and Encore's short replies can appear as captions at the bottom of the screen.
@@ -68,11 +69,11 @@ const eyes = [
 	<Part name="Three keys">
 		<p>
 			Pick mode lets you ask without typing or speaking. Turn it on in Settings, Control. Each screen has two choices and a
-			way out, and you go through these in order until you find what you want:
+			way out. You move through the screens in this order until you find what you want:
 		</p>
 		<Facts rows={path} numbered />
 		<p>
-			Which of the two comes first is left to chance. Otherwise Encore couldn't tell whether you liked the suggestion or the
+			Which of the two comes first is left to chance, so Encore can tell whether you liked the suggestion or only its
 			place.
 		</p>
 	</Part>
@@ -80,47 +81,48 @@ const eyes = [
 	<Part name="Where suggestions come from">
 		<p>
 			The model gets the name of the app in front, the names of its buttons, your notes, and past requests that fit the
-			moment. It suggests up to 12 things. Encore mixes them with your own habits, taken from the activity log:
+			moment. It suggests up to 12 requests, and Encore mixes them with your habits from the activity log:
 		</p>
 		<Facts rows={habits} />
 		<p>
-			The model has 12 seconds. If it doesn't answer, your habits are enough to go on. A suggestion is never permission to
-			send or delete: Encore still asks.
+			If the model doesn't answer within 12 seconds, Encore goes on with your habits alone. Picking a suggestion is never
+			permission to send or delete: Encore still asks.
 		</p>
 	</Part>
 
 	<Part name="Eyes">
 		<p>
 			With eye movements on, the two choices are side by side in the middle of the screen, with Neither above them. To pick
-			one, look well past the left, right or top edge. A camera sees that clearly, but can hardly tell two places on the
-			screen apart.
+			one, look well past the left, right or top edge. A camera sees a look that far clearly, but can hardly tell two
+			places on the screen apart.
 		</p>
 		<Facts rows={eyes} />
 		<p>
-			Do it is on the right and Back on the left. A long look never answers two screens, because your eyes have to come back
-			first. If you turn your head too, you are looking at something else, and nothing fills.
+			On the last screen, Do it is on the right and Back on the left. One long look never answers two screens, because your
+			eyes have to come back first. If you turn your head as well, Encore takes it that you are looking at something else,
+			and nothing fills.
 		</p>
 	</Part>
 
 	<Part name="How it learns your eyes">
 		<p>
 			There is no setup, and the three keys always work. Each pick you don't take back teaches Encore how far you usually
-			look. Forget my eyes starts from the beginning.
+			look. Forget my eyes starts again from nothing.
 		</p>
 	</Part>
 
 	<Part name="Read aloud">
 		<p>
 			On iPhone, Encore can read its questions, answers and problems aloud while you talk with it. It uses a voice on the
-			iPhone, or a speech model through your OpenRouter account. If that one doesn't answer, the iPhone's own voice speaks.
+			iPhone, or a speech model through your OpenRouter account. If the model doesn't answer, the iPhone's own voice speaks.
 			It is off until you turn it on.
 		</p>
 	</Part>
 
 	<Part name="Limits">
 		<p>
-			Eye picking has been measured on one person so far. It works on the screen with the camera, opens with a shortcut, and
-			Google's model has to be installed separately.
+			So far, eye picking has been measured on one person. It works only on the screen with the camera, it opens with a
+			shortcut, and Google's model has to be installed separately.
 		</p>
 		<p>
 			The app names some of its controls for VoiceOver, but it hasn't been tested with it.

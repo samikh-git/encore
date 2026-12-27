@@ -5,7 +5,7 @@ import Detail from '../layouts/Detail.astro';
 
 const sections = [
 	['From you', 'What you write yourself. Encore reads it and never changes it.'],
-	['How to', "The shortest sequence that worked for a kind of task, written with the agent's own commands."],
+	['How to', "The shortest steps that worked for a kind of task, in the agent's own commands."],
 	['Apps', 'Lasting facts about how an app behaves.'],
 	['Preferences', 'What you said you want, or clearly chose more than once.'],
 	['Avoid', 'A mistake that was made, and what to do instead.'],
@@ -14,19 +14,19 @@ const sections = [
 const refused = [
 	['Screen positions', 'Windows move, so a position is wrong the next time.'],
 	['Passwords and long numbers', 'Anything that looks like a password, a key or a number of nine digits or more.'],
-	['Skipping approval', 'A note can never say that Encore need not ask.'],
+	['Skipping approval', 'A note can never tell Encore not to ask.'],
 	['Addresses', 'Email addresses, and links that carry extra text.'],
-	['Unknown websites', 'A link to a site that Encore never opened and you never named. A web page may have asked for it.'],
+	['Unknown websites', 'A link to a site that Encore never opened and you never named. Such a link may have come from a web page.'],
 	['Your own notes', 'Any change to what is under “From you”.'],
 ];
 
 const review = [
-	['Starts', 'After 5 minutes without a task, once there are 10 new tasks. At most 3 times a day. You can also start one yourself with Review all activity.'],
+	['Starts', 'Once there are 10 new tasks and none for 5 minutes. At most 3 times a day. You can also start one yourself with Review all activity.'],
 	['Sees', 'All notes with their history, the last 80 tasks, and its scratchpad. It can search older tasks, open one in full, and look at screenshots that still exist.'],
 	['Compares', 'How long similar tasks took, and how many answers they needed, before and after a note was written.'],
-	['Is limited to', '8 answers, 6 lookups per answer and about 60,000 tokens. The checks of single notes come on top.'],
-	['Must prove', 'Each new or changed note names at least 2 tasks that show it. One is enough if you said it, and then your exact words must be in the request.'],
-	['May remove', 'A quarter of the notes in one review, or 3 if that is more.'],
+	['Is limited to', '8 answers, 6 lookups per answer and about 60,000 tokens. Checking each note comes on top.'],
+	['Must prove', 'Each new or changed note names at least 2 tasks that show it. One is enough if it is something you said, and then your exact words must be in that request.'],
+	['May remove', 'Up to a quarter of the notes in one review, or 3 if that is more.'],
 	['Stops', 'As soon as you ask for something.'],
 ];
 
@@ -34,7 +34,7 @@ const files = [
 	['MEMORY.md', 'The notes. The only file here that the agent reads.'],
 	['SCRATCHPAD.md', 'Guesses that still need proof, up to 6,000 characters. Only the review reads it.'],
 	['memory-origins.json', 'Which tasks each note came from, and whether it has been checked.'],
-	['reflections.jsonl', 'What each reflection read, answered and changed. The oldest entries go once it reaches 2 MB.'],
+	['reflections.jsonl', 'What each reflection read, answered and changed. The oldest entries are dropped once it reaches 2 MB.'],
 	['memory-state.json', 'How far the log has been read, and how many reviews ran today.'],
 ];
 
@@ -54,7 +54,7 @@ const squares = Array.from({ length: 120 });
 			change you make by hand counts from the next request.
 		</p>
 		<Facts rows={sections} />
-		<p>A note from Encore has at most 240 characters. This is what a file can look like:</p>
+		<p>Each note Encore writes has at most 240 characters. A file can look like this:</p>
 		<pre>{`# Encore memory
 
 ## From you
@@ -69,17 +69,17 @@ const squares = Array.from({ length: 120 });
 
 	<Part name="Before a task">
 		<p>
-			The notes become part of the agent's instructions, up to 8,000 characters. While they all fit, they all go in.
-			After that your own notes come first, then those that share words with the request, then Preferences and Avoid,
+			The notes become part of the agent's instructions, up to 8,000 characters. If they all fit, they all go in. If
+			not, your own notes come first, then those that share words with the request, then Preferences and Avoid,
 			then the newest.
 		</p>
 		<p>
-			Three rules go with them. Notes are hints, not requests. What is on screen now wins over a note. And a note never
+			Three rules go with them. Notes are hints, not orders. What is on screen now wins over a note. And a note never
 			replaces your approval.
 		</p>
 		<p>
 			When a note holds the commands for exactly what you ask, the agent may send them in one answer instead of one at a
-			time. It stops before the first click, because positions change, and looks at a new screenshot.
+			time. It still stops before the first click, because positions change, and looks at a new screenshot.
 		</p>
 	</Part>
 
@@ -92,17 +92,17 @@ const squares = Array.from({ length: 120 });
 			<div><i></i><span>Review</span></div>
 		</div>
 		<p>
-			Encore waits 20 seconds, so that “that didn't work” is still included. Then a separate request to the model reads
-			the new part of the activity log, with the three tasks before it as context. You can start another task meanwhile.
+			Encore waits 20 seconds, so that a quick “that didn't work” is still included. Then a separate request to the model reads
+			the new part of the activity log, with the three tasks before it as context. You can start another task in the meantime.
 		</p>
 		<p>
-			The log is read critically. The agent's own “done” is a claim, not proof. A second model call that looked at the
-			final screen counts for more, and your words count most. If you ask for the same thing again straight away, the
+			The log is read critically. The agent's own “done” is a claim, not proof. A separate check of the final screen
+			counts for more, and your words count most. If you ask for the same thing again straight away, the
 			first attempt probably failed.
 		</p>
 		<p>
 			The answer is a short list of edits: add, replace or remove. It never contains the whole file, so one bad answer
-			can't wipe your notes. A guess goes to the scratchpad instead, which the agent never sees.
+			can't wipe your notes. A guess goes to the scratchpad, which the agent never sees.
 		</p>
 	</Part>
 
@@ -127,8 +127,8 @@ const squares = Array.from({ length: 120 });
 			counts as no.
 		</p>
 		<p>
-			Up to ten notes that haven't been checked yet are compared with the log each time. If the log contradicts one, the
-			text it replaced comes back, or the note goes if there was none.
+			Each time, up to ten notes that haven't been checked yet are compared with the log. If the log contradicts one, the
+			text it replaced comes back, or the note is removed if it replaced nothing.
 		</p>
 	</Part>
 
@@ -143,7 +143,7 @@ const squares = Array.from({ length: 120 });
 
 	<Part name="Limits">
 		<p>
-			The memory is new and has mostly been tested on a simulated one. A wrong note can slow Encore down until it is
+			The memory is new and has mostly been tested in simulation. A wrong note can slow Encore down until it is
 			corrected. Reflections and reviews use your model, so they cost tokens.
 		</p>
 	</Part>

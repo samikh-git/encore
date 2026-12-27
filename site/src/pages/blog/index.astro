@@ -1,0 +1,78 @@
+---
+import Footer from '../../components/Footer.astro';
+import Page from '../../layouts/Page.astro';
+import { day, posts } from '../../posts';
+
+const all = await posts();
+---
+
+<Page title="Blog, Encore" description="What changed in Encore, and why.">
+	<header class="grid">
+		<p><a href="/">Encore</a></p>
+		<h1>Blog</h1>
+	</header>
+
+	<main>
+		{
+			all.map((post) => (
+				<article class="grid">
+					<p class="date">
+						<time datetime={post.data.date.toISOString().slice(0, 10)}>{day(post.data.date)}</time>
+					</p>
+					<div class="text">
+						<h2>
+							<a href={`/blog/${post.id}/`}>{post.data.title}</a>
+						</h2>
+						<p>{post.data.summary}</p>
+					</div>
+				</article>
+			))
+		}
+	</main>
+
+	<Footer />
+</Page>
+
+<style>
+	header {
+		padding: var(--margin);
+	}
+
+	h1 {
+		grid-column: 3 / -1;
+	}
+
+	main {
+		display: grid;
+		gap: 3rem;
+		padding: clamp(4rem, 8vw, 8rem) var(--margin) 0;
+	}
+
+	.date {
+		color: var(--quiet);
+	}
+
+	.text {
+		grid-column: 2 / -1;
+		display: grid;
+		gap: 0.5rem;
+		max-width: 40rem;
+	}
+
+	/* A post's title is a link in body size, so the list reads as a list. */
+	h2 {
+		font-size: inherit;
+		letter-spacing: 0;
+		margin: 0;
+	}
+
+	@media (max-width: 52rem) {
+		h1 {
+			grid-column: 2;
+		}
+
+		.text {
+			grid-column: 1 / -1;
+		}
+	}
+</style>

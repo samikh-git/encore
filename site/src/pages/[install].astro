@@ -1,0 +1,66 @@
+---
+// /install/. Only there once site.ts has the address of the code and of this site.
+import type { GetStaticPaths } from 'astro';
+import Command from '../components/Command.astro';
+import Facts from '../components/Facts.astro';
+import Part from '../components/Part.astro';
+import Detail from '../layouts/Detail.astro';
+import { address, install } from '../site';
+
+export const getStaticPaths = (() => (install ? [{ params: { install: 'install' } }] : [])) satisfies GetStaticPaths;
+
+const line = `curl -fsSL ${address}/install.sh | bash`;
+
+const mac = [
+	['macOS', '14 or later.'],
+	['Developer tools', 'Apple’s command line tools. If they are missing, macOS offers to install them.'],
+	['A key', 'For an AI model that can read images. An OpenRouter key works with the settings Encore comes with.'],
+];
+
+const iphone = [
+	['iPhone', 'iOS 27, and a cable for the first time.'],
+	['Mac', 'Xcode 27, free in the App Store. It is a large download.'],
+	['Apple account', 'A free one is enough. Encore then stops opening after 7 days, until you run the line again. With a paid one it lasts a year.'],
+	['Clash Mi', 'A free VPN app that connects the iPhone to itself. The script opens its page and sends it the settings.'],
+	['A key', 'From OpenRouter.'],
+];
+---
+
+<Detail
+	name="Install"
+	intro="Encore is built on your own Mac, from its code. Paste a line into Terminal and press Return."
+	caption="Into Applications."
+>
+	<div class="arrow" slot="shape" aria-hidden="true"></div>
+
+	<Part name="On a Mac">
+		<Command line={line} />
+		<p>It takes a few minutes. Encore opens at the end and asks for Screen Recording and Accessibility.</p>
+		<Facts rows={mac} />
+	</Part>
+
+	<Part name="On an iPhone">
+		<Command line={`${line} -s iphone`} />
+		<p>Run this on a Mac. It asks what it needs to know first, then builds Encore and puts it on your iPhone.</p>
+		<Facts rows={iphone} />
+	</Part>
+
+	<Part name="What the script does">
+		<p>
+			It downloads Encore's code and whatever is missing to build it, and keeps both in a folder named .encore in your home
+			folder. The Mac app goes into Applications. You can <a href="/install.sh">read the script</a> first.
+		</p>
+	</Part>
+
+	<Part name="Update">
+		<p>Run the same line again. Your settings, notes and key stay. On the Mac, macOS asks for the two permissions again.</p>
+	</Part>
+</Detail>
+
+<style>
+	.arrow {
+		aspect-ratio: 1;
+		background: var(--text);
+		clip-path: polygon(30% 0, 70% 0, 70% 50%, 100% 50%, 50% 100%, 0 50%, 30% 50%);
+	}
+</style>
