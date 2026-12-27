@@ -154,11 +154,12 @@ struct SettingsWindowView: View {
                 }
             }
             if vm.pickMode {
-                PageRow(name: "Eye movements", note: "The two choices lie along the top and bottom of the screen, and “Neither” at the right edge. The one you look at fills up, and looking away cancels. There is no setup: at first you pick with the keys 1 to 3, and Encore learns from every pick where you look. The camera is on only while the Pick panel is open. Its picture stays on this Mac and is never saved.") {
+                PageRow(name: "Eye movements", note: "The two choices lie side by side, with “Neither” above. Look well past the left, right or top edge of the screen: that one fills up, and a sound says when it is picked. Looking back before that cancels. Move your eyes, not your head. There is no setup, and the keys 1 to 3 always work. The camera is on only while the Pick panel is open. Its picture stays on this Mac and is never saved.") {
                     HStack(spacing: 16) {
                         Toggle("Eye movements", isOn: Binding(get: { eyes.isOn }, set: { eyes.setOn($0) }))
-                        if eyes.isOn { Button("Forget my eyes") { eyes.forget() }.buttonStyle(WordButton()).help("Starts learning afresh, for example for someone else.") }
-                        if eyes.canTestDots { Button("Dot test") { eyes.startDots() }.buttonStyle(WordButton()).help("Shows how well Encore can tell where on the screen you look. Encore learns from it too, but you never need it.") }
+                        if eyes.isOn { Button("Forget my eyes") { eyes.forget() }.buttonStyle(WordButton()).help("Starts afresh, for example for someone else.") }
+                        if eyes.canTestDots { Button("Dot test") { eyes.startDots() }.buttonStyle(WordButton()).help("Only a measurement: how well Encore can tell where on the screen you look.") }
+                        if eyes.canTestDots { Button("Spot test") { eyes.startSpots() }.buttonStyle(WordButton()).help("Finds the places on and around the screen that Encore tells apart best when you look there.") }
                         if let problem = eyes.problem {
                             Text(problem).font(.body13).foregroundStyle(Ink.text).fixedSize(horizontal: false, vertical: true)
                         }

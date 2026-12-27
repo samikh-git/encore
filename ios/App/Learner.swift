@@ -24,7 +24,7 @@ import SwiftUI
     }
     /// The owner's own edit.
     func write(_ text: String) { notes.text = text; save() }
-    func forget() { past = Log(); notes = Notes(); save() }
+    func forget() { past = Log(); notes = Notes(); save(); Record.erase() }
     private func save() {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try? Data(notes.text.utf8).write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])

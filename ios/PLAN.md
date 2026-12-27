@@ -28,6 +28,7 @@ back to the phone, where Apple's developer controls carry them out. The VPN carr
 | Installing Apple's control files from the phone | Connected and tested on the Mac, never run on an iPhone |
 | Voice and talk back | Built. Names work in real use; several cases not checked (step 8) |
 | Learning | Plain notes and the review after a task are built. A faster repeat is not shown (step 9) |
+| Runs in Raindrop Workshop | Works: one real task fetched from the iPhone with its steps. By hand, `uv run Tools/runs.py`. The Mac agent isn't connected |
 | Key from the Mac | A made-up key arrived. Camera scan and real key not checked (step 7) |
 
 ## Decisions

@@ -15,7 +15,7 @@ struct Story: Codable, Equatable {
         lines.append(kept(command) + (failed.map { "   FAILED: \($0.prefix(160))" } ?? ""))
     }
     /// What Encore typed stays out, unless the request, which is kept anyway, already says it.
-    private func kept(_ command: Command) -> String {
+    func kept(_ command: Command) -> String {
         func plain(_ text: String) -> String { text.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ") }
         switch command {
         case .type(let text) where !plain(request).contains(plain(text)): return "type (\(text.count) characters)"

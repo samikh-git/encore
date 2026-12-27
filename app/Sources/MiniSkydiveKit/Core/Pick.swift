@@ -43,6 +43,10 @@ public struct PickScreen: Equatable, Sendable {
     /// Picking this place runs the request. Nothing else does.
     public func runs(_ place: Int) -> Bool { view == "confirm" && place == 1 }
 
+    /// Past which edge to look for a place. "Do it" is on the right and "Back" on the left, as in a browser.
+    public func look(for place: Int) -> FarLook { place == Self.neither ? .up : (place == 1) == (view != "confirm") ? .left : .right }
+    public func place(at look: FarLook) -> Int? { (1...Self.neither).first { has($0) && self.look(for: $0) == look } }
+
     public func has(_ place: Int) -> Bool { place == Self.neither ? !none.isEmpty : place >= 1 && place <= options.count }
 }
 

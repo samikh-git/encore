@@ -98,21 +98,21 @@ edit the file by hand. Turn it all off with `enabled = false` under `[learning]`
 
 **Pick mode** (Settings › Control, off by default) lets you ask by choosing. ⌥P opens it, Esc closes it. Each screen compares two
 suggestions, 1 on top and 2 below, and 3 is "Neither", which leads to other suggestions, then to apps and then to letters. Which of the two
-is on top is left to chance, so that the log shows what you prefer and not which place you prefer. Nothing runs before "Do it". While it
+comes first is left to chance, so that the log shows what you prefer and not which place you prefer. Nothing runs before "Do it". While it
 is on, the name and button names of the app in front, your notes and past requests that fit the moment go to the model you chose. The app and your
 picks are added to the activity log.
 
-**Eye movements** (Settings › Control, once Pick mode is on, off by default) let you pick by looking. The two choices lie along the top
-and bottom of the screen, "Neither" at the right edge, and the heading in the middle. The one you look at fills up, and looking away before
-it is full cancels. Nothing fills until you have seen both choices, and "Do it" takes longer than the rest.
+**Eye movements** (Settings › Control, once Pick mode is on, off by default) let you pick by looking past the edges of the screen. The two
+choices lie side by side near the middle, with "Neither" above. Look well past the left or right edge for a choice, or past the top edge for
+"Neither". It fills up, and a sound says when it is picked. Looking back before that cancels. "Do it" is on the right, "Back" on the left, and
+"Do it" takes longer than the rest.
 
-There is no setup. At first you pick with the keys or the mouse while looking at your choice, and every pick teaches Encore how your eyes
-look to the camera. Once it has read three in a row right, your eyes can pick too. It keeps adjusting with every pick, "Back" stops it from
-learning a wrong one, and it only watches again when it is wrong too often. After a break of ten minutes, "Do it" needs a key until two picks
-have shown how you sit now. **Forget my eyes** starts afresh.
+Why past the edges: a camera can hardly tell two places on the screen apart, but it sees clearly when you look far past an edge. On one
+person's eyes that was right in all nine tries of a spot test, while a look at the top or bottom was mostly missed.
 
-How high or low the camera reads your eyes shifts each time you sit down. So on every screen Encore compares where your looks gather with
-where the words are, and moves the places along.
+There is no setup, and the keys 1 to 3 always work. What counts is how far your eyes are from where they rest. That differs each time you
+sit down, so Encore follows it all the time, and every pick that isn't taken back teaches it how far you usually look. If you turn your head
+too, you are looking at something else and nothing fills. **Forget my eyes** starts afresh.
 
 The camera is on only while the panel is open. Its pictures are read on this Mac and dropped at once. What Encore learned is a short list of
 numbers in its settings. Reading the eyes takes Google's iris model (Apache 2.0, about 70 MB with its software). To add it:
@@ -122,8 +122,14 @@ uv sync --project eyes && mkdir -p eyes/models && curl -fLo eyes/models/face_lan
 ```
 
 The **Dot test** is only a measurement: you look at 19 dots for about 40 seconds, and it shows how many centimetres off Encore is when it
-works out where on the screen you look. Encore learns from it too, but you never need it. Its measurements, numbers only, stay in
+works out where on the screen you look. Pick mode doesn't use it. Its measurements, numbers only, stay in
 `~/Library/Application Support/Encore/dot-test.json`.
+
+The **Spot test** finds the places Encore tells apart best on your eyes: top, bottom, left and right on the screen, and far up, left and
+right past its edges. You look at each three times, about 90 seconds in all, and a sound says when to come back. A look at the
+keyboard is measured too, because it must never count as a choice. Do it again another time and it also shows what still holds after
+sitting down again. Pick mode was built on the result: far left, far right and far up came out best. Its measurements, numbers only, stay in
+`~/Library/Application Support/Encore/spot-test.json`.
 
 Google's software normally reports usage figures to Google and can't be told not to. So Encore runs it as a separate program that macOS
 gives no network and no way to write files, and that refuses to start without that block. Pictures of your face never leave the Mac.

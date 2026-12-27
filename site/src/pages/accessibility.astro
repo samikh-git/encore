@@ -7,7 +7,7 @@ const keys = [
 	['⌥ Space', 'Show or hide Encore'],
 	['⌃ Space', 'Turn Live, which listens, on or off'],
 	['⌥ P', 'Open the suggestions, once Pick mode is on'],
-	['1, 2, 3', 'Pick the top one, the bottom one, or Neither'],
+	['1, 2, 3', 'Pick the first one, the second one, or Neither'],
 	['Esc', 'Stop the task, or close the suggestions'],
 	['Esc Esc', 'Stop everything and turn Live off'],
 ];
@@ -29,16 +29,17 @@ const habits = [
 const eyes = [
 	['Camera', 'Up to 20 pictures a second. macOS finds the nearest face, so someone behind you can’t pick.'],
 	['Eyes', 'Google’s Face Landmarker measures the corners, lids and iris of each eye. A picture becomes 20 numbers and is dropped.'],
-	['Place on the screen', 'Five of those numbers, each with its own weight, and a fixed shift give a position in millimetres. The middle of the last five readings counts.'],
-	['Drift', 'You never sit in exactly the same place. Encore compares where your looks gather with where the words are, and shifts everything by the difference.'],
-	['Hold', 'The place you look at fills up in 1.2 seconds, and Do it in 1.8. Looking away for a quarter of a second cancels. A blink doesn’t.'],
+	['Direction', 'How far the iris is from the middle of the eye, and the model’s own guess. The middle of the last five readings counts.'],
+	['Rest', 'You never sit in exactly the same place. Encore follows where your eyes rest on the screen, over the last ten seconds, and measures from there.'],
+	['Past the edge', 'A look counts from six tenths of how far you usually look. If your eyes move widely while you read, it takes more.'],
+	['Hold', 'The choice fills up in 1.2 seconds, and Do it in 1.8. Then you hear a sound. Looking back for a quarter of a second cancels. A blink doesn’t.'],
 ];
 ---
 
 <Detail
 	name="Accessibility"
 	intro="You can ask Encore by voice, with three keys or with your eyes."
-	caption="Where to look: one choice at the top, one at the bottom, Neither at the right."
+	caption="Where to look: past the left or right edge for a choice, past the top for Neither."
 >
 	<div class="screen" slot="shape" aria-hidden="true">
 		<div class="one"><span>1</span></div>
@@ -71,7 +72,7 @@ const eyes = [
 		</p>
 		<Facts rows={path} numbered />
 		<p>
-			Which of the two is on top is left to chance. Otherwise Encore couldn't tell whether you liked the suggestion or the
+			Which of the two comes first is left to chance. Otherwise Encore couldn't tell whether you liked the suggestion or the
 			place.
 		</p>
 	</Part>
@@ -90,28 +91,21 @@ const eyes = [
 
 	<Part name="Eyes">
 		<p>
-			With eye movements on, the same choices move to the edges of the screen. Up and down is what a camera sees best, so
-			the two choices are at the top and the bottom. The middle is free for reading and resting.
+			With eye movements on, the two choices are side by side in the middle of the screen, with Neither above them. To pick
+			one, look well past the left, right or top edge. A camera sees that clearly, but can hardly tell two places on the
+			screen apart.
 		</p>
 		<Facts rows={eyes} />
 		<p>
-			Nothing fills until you have looked at both choices, or 3 seconds have passed. A long look never answers two screens, because
-			you have to look away first.
+			Do it is on the right and Back on the left. A long look never answers two screens, because your eyes have to come back
+			first. If you turn your head too, you are looking at something else, and nothing fills.
 		</p>
 	</Part>
 
 	<Part name="How it learns your eyes">
 		<p>
-			There is no setup. You begin by picking with a key or the mouse while you look at your choice, and each pick corrects
-			the weights a little. When a reading is far off, you were probably looking elsewhere, so it counts less.
-		</p>
-		<p>
-			After three correct readings in a row, with the top and the bottom among them, your eyes can pick. After two wrong ones
-			in the last four, it only watches and learns again. Back stops it from learning from a wrong pick.
-		</p>
-		<p>
-			After ten minutes without it, Do it needs a key or the mouse until two picks have shown how you sit now. Forget my eyes
-			starts from the beginning.
+			There is no setup, and the three keys always work. Each pick you don't take back teaches Encore how far you usually
+			look. Forget my eyes starts from the beginning.
 		</p>
 	</Part>
 
@@ -125,8 +119,8 @@ const eyes = [
 
 	<Part name="Limits">
 		<p>
-			Eye picking doesn't work entirely without hands yet: it needs a key or the mouse at first and after a break. It works on
-			the screen with the camera, and Google's model has to be installed separately.
+			Eye picking has been measured on one person so far. It works on the screen with the camera, opens with a shortcut, and
+			Google's model has to be installed separately.
 		</p>
 		<p>
 			The app names some of its controls for VoiceOver, but it hasn't been tested with it.
@@ -135,7 +129,7 @@ const eyes = [
 </Detail>
 
 <style>
-	/* The real proportions, from PickZones in EyePick.swift. */
+	/* About the real proportions, from PickPanel.swift. The top one is taller here, so that its number fits. */
 	.screen {
 		position: relative;
 		aspect-ratio: 1.6;
@@ -154,17 +148,18 @@ const eyes = [
 
 	.one,
 	.two {
-		inset: 0 0 auto;
+		inset: 47% auto auto 15%;
+		width: 34.4%;
 		height: 30%;
 	}
 
 	.two {
-		inset: auto 0 0;
+		inset: 47% 15% auto auto;
 	}
 
 	.three {
-		inset: 38% 0 auto auto;
-		width: 20%;
-		height: 24%;
+		inset: 23% auto auto 35%;
+		width: 30%;
+		height: 22%;
 	}
 </style>

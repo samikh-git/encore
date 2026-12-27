@@ -291,6 +291,21 @@ check("timings hold no words of the owner", {
     return all.count == Trace.most && all.last?.model == "m\(Trace.most + 2)" && all.last?.marks.first?.took == 40
 }())
 
+check("a run keeps its steps but no typed text", {
+    let file = FileManager.default.temporaryDirectory.appending(path: "encore-runs-\(UUID().uuidString).json"), start = Date(timeIntervalSinceReferenceDate: 1000)
+    defer { Record.erase(file) }
+    let story = Story(request: "Search for jazz")
+    var run = Record(began: start, request: story.request)
+    run.step(story.kept(.find("Search \"all\"")), took: 300, now: start + 0.5)
+    run.step(story.kept(.type("my secret")), failed: "Not done", took: 100, now: start + 1)
+    run.end("DONE: ok", answers: 2, now: start + 2)
+    for _ in 0..<(Record.most + 2) { run.keep(in: file) }
+    let all = (try? JSONDecoder().decode([Record].self, from: Data(contentsOf: file))) ?? [], text = (try? String(contentsOf: file, encoding: .utf8)) ?? "my secret"
+    Record.erase(file)
+    return all.count == Record.most && all.last == run && run.took == 2000 && run.parts[0].at == 200 && run.parts[0].what == "tap" && run.parts[0].on.hasPrefix("Search")
+        && run.parts[1].failed && run.parts[1].on == "(9 characters)" && !text.contains("my secret") && !FileManager.default.fileExists(atPath: file.path)
+}())
+
 // Fewer checks, but none less where it matters.
 func page(_ words: [String], app: String = "com.apple.Music") -> Surface { Surface(app: app, words: words.enumerated().map { ScreenWord(text: $1, box: CGRect(x: 0.05, y: 0.05 * Double($0), width: 0.2, height: 0.02)) }) }
 let icon = CGPoint(x: 0.9, y: 0.9), songs = ["Library", "Home", "Radio", "Jazz"]

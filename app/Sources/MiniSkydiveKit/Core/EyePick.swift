@@ -19,98 +19,30 @@ public struct EyeSample: Equatable, Codable, Sendable {
 
 func median(_ all: [Double]) -> Double { all.sorted()[all.count / 2] }
 
-/// Where the three places are on the screen: one choice along the top, one along the bottom, and "Neither" at the right edge.
-/// Between them is room to read and rest. Up and down is what a camera sees best, so that tells the two choices apart.
-public struct PickZones: Equatable, Sendable {
-    public static let rowPart = 0.3, sidePart = 0.2, sideRows = 0.24
-    /// How far towards the middle a look still counts: to begin, and once it has begun.
-    /// Measured on two recordings of a real person: nearer the edge gives fewer picks while the eyes rest in the middle, and more misses.
-    static let begins = 0.27, stays = 0.33, careful = 0.04, sideBegins = 0.24, sideStays = 0.17
-    /// Millimetres, and how far the camera is above the picture's top edge.
-    public let width: Double, height: Double
-    static let cameraAbove = 5.0
+/// Looking well past an edge of the screen picks. On the screen the camera can hardly tell two places apart, but this far out it can.
+public enum FarLook: Int, CaseIterable, Sendable { case left, right, up }
 
-    public init(width: Double, height: Double) { self.width = width; self.height = height }
+/// What is worth knowing the next time: where your eyes rest, and how far they go when you look past each edge.
+public struct EyeHabits: Equatable, Codable, Sendable {
+    /// Sideways and up. Nil until it has seen you.
+    var rest: [Double]?
+    /// In the order of `FarLook`. The first numbers come from two recordings of one person.
+    var reach = [0.11, 0.11, 0.142]
+    /// A short look never makes it so careless that reading would pick.
+    static let least = [0.1, 0.1, 0.133], most = 0.3
 
-    /// Where the eyes go when they look at a place, because its words are there.
-    func middle(of place: Int) -> ScreenPoint {
-        switch place {
-        case 1: return ScreenPoint(x: 0, y: Self.cameraAbove + height * Self.rowPart / 2)
-        case 2: return ScreenPoint(x: 0, y: Self.cameraAbove + height * (1 - Self.rowPart / 2))
-        default: return ScreenPoint(x: width * (1 - Self.sidePart) / 2, y: Self.cameraAbove + height / 2)
-        }
+    public init() {}
+
+    mutating func learn(_ look: FarLook, _ far: Double) {
+        guard far.isFinite else { return }
+        let i = look.rawValue
+        reach[i] = min(Self.most, max(Self.least[i], reach[i] + (far - reach[i]) / 4))
     }
 
-    func isWellInside(_ place: Int, _ p: ScreenPoint) -> Bool {
-        let m = middle(of: place)
-        return abs(p.y - m.y) < height * 0.12 && (place != 3 || abs(p.x - m.x) < width * 0.12)
-    }
-
-    func place(at p: ScreenPoint, holding now: Int? = nil, runs: Int? = nil) -> Int? {
-        let y = (p.y - Self.cameraAbove) / height, x = p.x / width
-        if y < (now == 1 ? Self.stays : Self.begins) - (runs == 1 ? Self.careful : 0) { return 1 }
-        if y > 1 - (now == 2 ? Self.stays : Self.begins) { return 2 }
-        return x > (now == 3 ? Self.sideStays : Self.sideBegins) ? 3 : nil
-    }
-}
-
-/// How far everything reads too low (or too high, below zero), in millimetres. It differs each time you sit down, by more than a place
-/// has room for. But the words are at known heights, so where your looks gather tells it: at the top, at the bottom and in between.
-struct Drift: Equatable, Sendable {
-    /// How far off it may be at first, how far at most, and how much less sure each new screen makes it.
-    static let usual = 30.0, most = 0.3, perScreen = 8.0
-    /// How widely looks at one place spread, and how many of a hundred go somewhere else, like the keyboard.
-    private static let spread = 16.0, elsewhere = 0.1, reach = 400.0
-    /// Looks are counted in bands. A long stare says no more than a short look, and pictures right after each other say much the same.
-    private static let band = 8.0, enough = 9, each = 0.25
-
-    /// The heights where the words are. Each counts the same: if the choices counted more, a rest in the middle would be taken for a look at one.
-    private let heights: [Double]
-    private let limit: Double
-    private var tries: [Double] = [], fits: [Double] = []
-    private var seen: [Int: Int] = [:]
-    private(set) var now = 0.0
-    private var unsure = usual
-
-    init(_ zones: PickZones) {
-        heights = (1...PickScreen.neither).map { zones.middle(of: $0).y }
-        limit = zones.height * Self.most
-        tries = Array(stride(from: -limit, through: limit, by: 4))
-        begin(at: 0, unsure: Self.usual)
-    }
-
-    /// What the last screen taught is where this one begins.
-    mutating func newScreen() { begin(at: now, unsure: min(Self.usual, hypot(unsure, Self.perScreen))) }
-
-    /// The reader corrected itself by this much. Looks from before that no longer compare.
-    mutating func readerMoved(_ by: Double) { begin(at: max(-limit, min(limit, now + by)), unsure: unsure) }
-
-    private mutating func begin(at drift: Double, unsure: Double) {
-        (now, self.unsure, seen) = (drift, unsure, [:])
-        fits = tries.map { -pow(($0 - drift) / unsure, 2) / 2 }
-    }
-
-    /// Tries every drift, and takes the middle of those that fit. While two fit equally well that lies in between, where nothing fills.
-    mutating func see(_ y: Double) {
-        guard y.isFinite, abs(y) < 1000 else { return }
-        let band = Int((y / Self.band).rounded()), count = seen[band, default: 0]
-        guard count < Self.enough else { return }
-        seen[band] = count + 1
-        let middle = Double(band) * Self.band
-        for i in tries.indices {
-            var near = 0.0
-            for y in heights { let off = (middle - y - tries[i]) / Self.spread; near += exp(-off * off / 2) / Double(heights.count) }
-            fits[i] += Self.each * log((1 - Self.elsewhere) * near / (Self.spread * 2.5066) + Self.elsewhere / Self.reach)
-        }
-        let best = fits.max()!
-        var all = 0.0, sum = 0.0, squares = 0.0
-        for i in tries.indices { let part = exp(fits[i] - best); all += part; sum += part * tries[i]; squares += part * tries[i] * tries[i] }
-        now = sum / all
-        unsure = max(2, sqrt(max(0, squares / all - now * now)))
-    }
-
-    static func == (a: Drift, b: Drift) -> Bool {
-        (a.now, a.unsure, a.limit) == (b.now, b.unsure, b.limit) && a.seen == b.seen && a.fits == b.fits
+    /// Saved numbers that can't be right don't count.
+    public var isUsable: Bool {
+        reach.count == FarLook.allCases.count && zip(reach, Self.least).allSatisfy { $0 >= $1 && $0 <= Self.most }
+            && (rest.map { $0.count == 2 && $0.allSatisfy { abs($0) < 1 } } ?? true)
     }
 }
 
@@ -128,48 +60,61 @@ public enum GazeState: Equatable, Sendable {
     }
 }
 
-/// You look at a choice, it fills up, and then it is picked. There is no setup: every pick, also by key or mouse, corrects the reader a little.
-/// Until it has been right often enough, it only watches and learns.
+/// You look past the edge a choice points to, it fills up, and then it is picked. There is no setup: what counts is how far your eyes are from
+/// where they rest, and that is followed all the time, because it differs each time you sit down.
 public struct GazePicker: Equatable, Sendable {
     static let holdS = 1.2
     static let runHoldS = 1.8    // "Do it" takes longer, because it can't be taken back
     static let dipS = 0.25       // a look that has begun survives a shaky moment
     static let blinkS = 0.35
     static let smoothN = 5
-    static let readS = 3.0       // you want to see both choices before one fills up, but not wait for ever
-    static let lookBackS = 1.0, reactS = 0.1  // a hand follows what the eyes just looked at
+    static let backS = 0.4       // each screen begins with the eyes back on it, so one long look never answers two
+    /// Where the eyes rest is the middle of this much looking. What last time taught counts for the first two seconds.
+    static let restS = 10.0, fewest = 15, fromLastTime = 30
+    /// How much of your usual reach begins a look, and how much of that keeps it going.
+    static let begins = 0.6, stays = 0.75
+    /// Eyes that roam widely while reading have to go this much further than that, but never nearly all the way.
+    static let beyondReading = 2.0, atMost = 0.8
+    /// With the head turned as well, you look at something else. In degrees; picking moved a real head by 3, a whole test by 10.
+    static let turned = 12.0, elsewhereS = 4.0
 
-    private struct Look: Equatable { var place: Int, since: Double, good: Double }
-    private struct Row: Equatable { var t: Double, sample: EyeSample }
-    /// A pick that may still turn out to be a mistake.
-    private struct Pick: Equatable { var place: Int, sample: EyeSample, read: Int?, byEye: Bool }
+    /// `at` is sideways and up, `face` where the head points.
+    private struct Row: Equatable { var t: Double, at: [Double], face: [Double]? }
+    /// The middle of the calm rows, and how far reading goes to either side of it.
+    private struct Rest: Equatable { var t: Double, at: [Double], room: [Double], face: [Double]? }
+    private struct Look: Equatable { var way: FarLook, since: Double, good: Double }
+    private struct Pick: Equatable { var way: FarLook, far: Double }
 
-    public private(set) var reader: LiveReader
-    public let zones: PickZones
-    private var drift: Drift
-    private var places: Set<Int> = []
-    private var runsAt: Int?
-    private var shownAt: Double?
-    /// The place you were looking at when this screen came. It has to be left first, so one long look never answers two screens.
-    private var stale: Int?
-    private var staleGood = 0.0
-    private var lastPlace: Int?
-    private var isNew = true
-    private var visited: Set<Int> = []
+    private var known: EyeHabits
+    private var screen: PickScreen?
     private var recent: [Row] = []
+    /// The last seconds in which you looked at the screen. Their middle is where your eyes rest.
+    private var calm: [Row] = []
+    private var calmSince: Double?
+    /// The middle of those, for the eyes and the face. Taken a few times a second.
+    private var usual: Rest?
+    private var backSince: Double?, isBack = false
+    private var elsewhereSince: Double?
+    private var isFar = false
     private var look: Look?
     private var lastSeen: Double?
-    private var waiting: Pick?
+    /// The pick by eye that is just happening, and the one before it. Only what comes next says whether that was right.
+    private var waiting: Pick?, before: Pick?
     private var state = GazeState.ready
 
-    public init(reader: LiveReader, zones: PickZones) { self.reader = reader; self.zones = zones; drift = Drift(zones) }
+    public init(_ known: EyeHabits = EyeHabits()) { self.known = known }
+
+    /// What to remember for the next time.
+    public var habits: EyeHabits {
+        var all = known
+        if let since = calmSince, let last = calm.last, last.t - since > 3 { all.rest = Self.rest(calm).at }  // seen long enough
+        return all
+    }
 
     /// Nil while there is nothing to answer.
     public mutating func show(_ screen: PickScreen?) {
-        places = Set((1...PickScreen.neither).filter { screen?.has($0) ?? false })
-        runsAt = screen.flatMap { s in places.first(where: s.runs) }
-        (shownAt, stale, isNew, visited, look, state) = (nil, nil, true, [], nil, .ready)
-        drift.newScreen()
+        self.screen = screen
+        (backSince, isBack, look, state) = (nil, false, nil, .ready)
     }
 
     public mutating func feed(_ sample: EyeSample?, at t: Double) -> GazeState {
@@ -179,77 +124,109 @@ public struct GazePicker: Equatable, Sendable {
 
     private mutating func next(_ sample: EyeSample?, at t: Double) -> GazeState {
         let gap = lastSeen.map { t - $0 } ?? .infinity
-        guard let sample, sample.isOpen else {
+        guard let sample, sample.isOpen, let row = Self.row(sample, t) else {
             if gap < Self.blinkS { if case .picked = state { return .ready }; return state }
-            look = nil
+            (look, backSince) = (nil, nil)
             return .noEyes
         }
-        if gap > Self.blinkS { look = nil; recent = [] }
+        if gap > Self.blinkS { (look, recent) = (nil, []) }
         lastSeen = t
-        recent = recent.filter { t - $0.t < Self.lookBackS } + [Row(t: t, sample: sample)]
-        guard !places.isEmpty, recent.count >= Self.smoothN, let read = Self.point(recent.suffix(Self.smoothN).map(\.sample), reader) else { return .ready }
-        drift.see(read.y)
-        let point = steady(read)
-        shownAt = shownAt ?? t
-        let at = zones.place(at: point, holding: look?.place, runs: runsAt)
-        // Judged with the widest limits, and only a clear moment elsewhere counts as having left.
-        if isNew { (stale, staleGood, isNew) = (zones.place(at: point, holding: lastPlace), t, false) }
-        if stale != nil, zones.place(at: point, holding: stale) == stale { staleGood = t }
-        if t - staleGood > Self.dipS { stale = nil }
-        if let at { visited.insert(at) }
-        guard reader.isTrusted else { return .ready }
+        recent = recent.suffix(Self.smoothN - 1) + [row]
+        if calm.isEmpty, let rest = known.rest { calm = Array(repeating: Row(t: t, at: rest, face: nil), count: Self.fromLastTime) }  // begins where you sat last time
+        guard recent.count == Self.smoothN else { return .ready }
+        guard calm.count >= Self.fewest else { rest(row); return .ready }
+
+        if usual == nil || t - usual!.t > 0.3 {
+            usual = Self.rest(calm)
+            usual!.t = t
+        }
+        let here = Self.middle(recent.map(\.at)), off = [here[0] - usual!.at[0], here[1] - usual!.at[1]]
+        // The keys are elsewhere too.
+        if isTurned || off[1] < -limit(.up) {
+            (look, backSince, isFar) = (nil, nil, true)
+            elsewhereSince = elsewhereSince ?? t
+            if t - elsewhereSince! > Self.elsewhereS { startOver() }  // it stays that way: you or the Mac moved
+            return .ready
+        }
+        elsewhereSince = nil
+        let near = way(off, Self.stays), begun = way(off, 1)
+        isFar = begun != nil
+        if isFar { backSince = nil } else {
+            if near == nil { rest(row) }
+            backSince = backSince ?? t
+            if t - backSince! >= Self.backS { isBack = true }
+        }
+        guard let screen, isBack else { return .ready }
 
         if var going = look {
-            if at == going.place { going.good = t; look = going }
+            if near == going.way { going.good = t; look = going }
             if t - going.good > Self.dipS { look = nil }
         }
-        guard let going = look else {
-            guard let at, places.contains(at), at != stale, at != runsAt || reader.isSettled else { return .ready }
-            // Two choices to compare: first see both.
-            guard runsAt != nil || !places.isSuperset(of: [1, 2]) || visited.isSuperset(of: [1, 2]) || t - shownAt! >= Self.readS else { return .ready }
-            look = Look(place: at, since: t, good: t)
-            return .holding(at, progress: 0)
+        guard let going = look, let place = screen.place(at: going.way) else {
+            look = nil
+            guard let begun, let place = screen.place(at: begun) else { return .ready }
+            look = Look(way: begun, since: t, good: t)
+            return .holding(place, progress: 0)
         }
-        let held = t - going.since, needed = going.place == runsAt ? Self.runHoldS : Self.holdS
-        guard held >= needed, going.good == t else { return .holding(going.place, progress: min(1, held / needed)) }
+        let held = t - going.since, needed = screen.runs(place) ? Self.runHoldS : Self.holdS
+        guard held >= needed, going.good == t else { return .holding(place, progress: min(1, held / needed)) }
         look = nil
-        return .picked(going.place)
+        waiting = Pick(way: going.way, far: Self.far(off)[going.way.rawValue])
+        return .picked(place)
     }
 
-    /// Where that is once the drift is taken out.
-    private func steady(_ p: ScreenPoint) -> ScreenPoint { ScreenPoint(x: p.x, y: p.y - drift.now) }
-
-    private static func point(_ rows: [EyeSample], _ reader: LiveReader) -> ScreenPoint? {
-        let all = rows.compactMap(reader.point)
-        return all.isEmpty ? nil : ScreenPoint(x: median(all.map(\.x)), y: median(all.map(\.y)))
-    }
-
-    /// Something was picked, by eye or by hand. The pick before it was right, unless this takes it back.
-    public mutating func picked(_ place: Int, byEye: Bool, takesBack: Bool, runs: Bool, at t: Double) {
-        lastPlace = place
-        if takesBack { undo() } else { learnFromLast() }
-        // Eyes on their way to the keys say nothing about the screen, so the very last moment is left out.
-        let rows = recent.filter { t - $0.t < Self.lookBackS && (byEye || t - $0.t > Self.reactS) }.map(\.sample)
-        guard rows.count >= Self.smoothN else { return }
-        let read = Self.point(rows, reader).flatMap { zones.place(at: steady($0)) }
-        waiting = Pick(place: place, sample: EyeSample.middle(rows), read: read, byEye: byEye)
-        if runs { learnFromLast() }
-    }
-
-    private mutating func learnFromLast() {
-        guard let pick = waiting else { return }
+    /// Something was picked, by eye or by hand. The pick by eye before it was right, unless this takes it back.
+    public mutating func picked(byEye: Bool, takesBack: Bool, runs: Bool) {
+        let mine = byEye ? waiting : nil
+        if let before, !takesBack { known.learn(before.way, before.far) }
+        before = runs ? nil : mine
+        if runs, let mine { known.learn(mine.way, mine.far) }
         waiting = nil
-        // Reading nothing costs you a key press, reading another place would pick the wrong thing. Only that costs trust.
-        if pick.byEye || pick.read != nil || !reader.isTrusted { reader.note(place: pick.place, right: pick.byEye || pick.read == pick.place) }
-        // The words of a choice are wide, those of "Neither" are not. A hand may act while the eyes are elsewhere.
-        let side = pick.place == PickScreen.neither, more = pick.byEye ? 1.0 : 1.5
-        let before = reader.point(pick.sample)
-        reader.learn(pick.sample, at: zones.middle(of: pick.place), sureX: (side ? 25 : 60) * more, sureY: (side ? 30 : 20) * more)
-        if let before, let after = reader.point(pick.sample) { drift.readerMoved(after.y - before.y) }
+        // A hand on the keys means you see the screen. If that reads as looking away, the middle is wrong.
+        if !byEye, isFar { startOver() }
     }
 
-    private mutating func undo() {
-        if let pick = waiting, pick.byEye { reader.note(place: pick.place, right: false) }
-        waiting = nil
+    private mutating func rest(_ row: Row) {
+        calmSince = calmSince ?? row.t
+        calm.removeFirst(calm.prefix { row.t - $0.t >= Self.restS }.count)
+        calm.append(row)
     }
+
+    private mutating func startOver() { (calm, calmSince, usual, elsewhereSince, isFar, look, known.rest) = ([], nil, nil, nil, false, nil, nil) }
+
+    /// The one it goes furthest towards, against what it takes to begin.
+    private func way(_ off: [Double], _ part: Double) -> FarLook? {
+        let far = Self.far(off), best = FarLook.allCases.max { far[$0.rawValue] / limit($0) < far[$1.rawValue] / limit($1) }!
+        return far[best.rawValue] > limit(best) * part ? best : nil
+    }
+    private func limit(_ look: FarLook) -> Double {
+        let reach = known.reach[look.rawValue], room = usual?.room[look == .up ? 1 : 0] ?? 0
+        return min(reach * Self.atMost, max(reach * Self.begins, room * Self.beyondReading))
+    }
+    private static func far(_ off: [Double]) -> [Double] { [-off[0], off[0], off[1]] }
+
+    private var isTurned: Bool {
+        let now = recent.compactMap(\.face)
+        guard now.count >= 3, let b = usual?.face else { return false }
+        let a = Self.middle(now)
+        func dot(_ a: [Double], _ b: [Double]) -> Double { zip(a, b).reduce(0) { $0 + $1.0 * $1.1 } }
+        let long = (dot(a, a) * dot(b, b)).squareRoot()
+        return long > 0 && dot(a, b) / long < cos(Self.turned * .pi / 180)
+    }
+
+    /// The place of the iris and the model's own guess say the same in different ways. Together they tremble less.
+    private static func row(_ s: EyeSample, _ t: Double) -> Row? {
+        s.iris.map { n in Row(t: t, at: [(n[2] - n[0]) / 2, (n[3] + 1.6 * n[1]) / 2], face: s.marks.map { Array($0.numbers.suffix(3)) }) }
+    }
+    private static func rest(_ calm: [Row]) -> Rest {
+        var at: [Double] = [], room: [Double] = []
+        for j in [0, 1] {
+            let all = calm.map { $0.at[j] }.sorted(), middle = all[all.count / 2]
+            at.append(middle)
+            room.append(max(middle - all[all.count * 15 / 100], all[all.count * 85 / 100] - middle))
+        }
+        let faces = calm.compactMap(\.face)
+        return Rest(t: 0, at: at, room: room, face: faces.count >= fewest ? middle(faces) : nil)
+    }
+    private static func middle(_ rows: [[Double]]) -> [Double] { rows[0].indices.map { j in median(rows.map { $0[j] }) } }
 }

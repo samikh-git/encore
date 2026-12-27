@@ -1,252 +1,203 @@
-// Part of the Encore project (2026-12-26): picking by looking at the choices, tried on simulated people.
+// Part of the Encore project (2026-12-26): picking by looking past the edges of the screen, tried on simulated people.
 import CoreImage
 import Foundation
 import Testing
 @testable import MiniSkydiveKit
 
-/// Someone in front of Pick mode. Looks land in the words of a place, not always in the same spot.
+/// Someone in front of Pick mode. Looks never land in quite the same spot.
 private struct Looker {
-    static let width = 302.0, height = 196.0, perSecond = 18.0
+    static let width = 344.0, height = 223.0, perSecond = 15.0
     static let pair = PickScreen(id: 1, view: "suggest", title: "", options: [.init(label: "a"), .init(label: "b")], none: "Neither")
     static let confirm = PickScreen(id: 2, view: "confirm", title: "", options: [.init(label: "Do it"), .init(label: "Back")])
+    static let heading = ScreenPoint(x: 0, y: 95), keyboard = ScreenPoint(x: 0, y: 330)
+    /// Where the panel draws the words of each place.
+    static let words = [ScreenPoint(x: -62, y: 145), .init(x: 62, y: 145), .init(x: 0, y: 65)]
+    static func past(_ look: FarLook) -> ScreenPoint { [ScreenPoint(x: -270, y: 100), .init(x: 270, y: 100), .init(x: 0, y: -190)][look.rawValue] }
     var me: Sitter, picker: GazePicker, t = 0.0
 
-    init(_ seed: UInt64, reader: LiveReader = LiveReader(), trembles: Double = 0.0015) {
-        me = Sitter.anyone(seed, trembles: trembles)
-        picker = GazePicker(reader: reader, zones: PickZones(width: Self.width, height: Self.height))
-    }
+    init(_ seed: UInt64, _ habits: EyeHabits = EyeHabits()) { me = Sitter.anyone(seed, trembles: 0.0015); picker = GazePicker(habits) }
 
-    /// Nil is the middle, where the heading is.
-    mutating func look(_ place: Int?, _ seconds: Double) -> Int? {
-        var goal = place.map(picker.zones.middle) ?? ScreenPoint(x: 0, y: 103)
-        goal.x += me.random() * (place == 3 ? 15 : 40); goal.y += me.random() * 10
-        let end = t + seconds
+    mutating func look(_ goal: ScreenPoint, _ seconds: Double) -> Int? {
+        let spot = ScreenPoint(x: goal.x + me.random() * 15, y: goal.y + me.random() * 8), end = t + seconds
         while t < end {
             t += 1 / Self.perSecond
-            if case .picked(let n) = picker.feed(me.look(goal), at: t) { return n }
+            if case .picked(let n) = picker.feed(me.look(spot), at: t) { return n }
         }
         return nil
     }
-    /// Reads both, then settles on one. Presses the key if nothing happens.
-    mutating func choose(_ want: Int) -> (got: Int, byEye: Bool) {
-        picker.show(Self.pair)
-        let got = look(1, 0.6) ?? look(2, 0.6) ?? look(want, picker.reader.isTrusted ? 3 : 1)
-        picker.picked(got ?? want, byEye: got != nil, takesBack: false, runs: false, at: t)
-        return (got ?? want, got != nil)
+    mutating func look(_ way: FarLook, _ seconds: Double = 2.6) -> Int? { look(Self.past(way), seconds) }
+    /// Reads the screen: the heading, then every place.
+    mutating func reads(_ screen: PickScreen) -> Int? {
+        picker.show(screen)
+        for spot in [Self.heading] + Self.words { if let n = look(spot, 0.6) { return n } }
+        return nil
     }
-    mutating func answer(_ place: Int) -> Int? {
-        picker.show(Self.confirm)
-        _ = look(nil, 0.4)
-        let got = look(place, 3), n = got ?? place
-        picker.picked(n, byEye: got != nil, takesBack: n == 2, runs: n == 1, at: t)
-        return got
-    }
-    /// A few rounds with the keys, until the eyes take over.
-    mutating func getsKnown() -> Int {
-        var rounds = 0
-        while !picker.reader.isTrusted || rounds < 6, rounds < 40 { _ = choose([1, 2, 3][rounds % 3]); rounds += 1 }
-        return rounds
+    /// Reads, then looks past the edge for this place. Presses the key if nothing happens.
+    mutating func choose(_ want: Int, on screen: PickScreen) -> (got: Int?, byEye: Bool) {
+        let got = reads(screen) ?? look(screen.look(for: want)), n = got ?? want
+        picker.picked(byEye: got != nil, takesBack: screen.takesBack(n), runs: screen.runs(n))
+        return (got, got != nil)
     }
 }
 
 @Suite("Picking with the eyes")
 struct EyePickTests {
-    @Test("Nobody needs a setup: the first picks are by hand, then the eyes pick right, for 60 people")
+    @Test("Nobody needs a setup: the very first looks pick right, also Do it and Back, for 100 people")
     func noSetup() {
-        var rounds: [Int] = [], right = 0, all = 0
-        for seed in 1...60 as ClosedRange<UInt64> {
-            var me = Looker(seed)
-            _ = me.look(1, 3)
-            #expect(!me.picker.reader.isTrusted)
-            rounds.append(me.getsKnown())
-            for i in 0..<12 {
-                let want = [1, 2, 3][i % 3], (got, _) = me.choose(want)
-                right += got == want ? 1 : 0; all += 1
-                if got != 3 { _ = me.answer(got == want ? 1 : 2) }
-            }
-        }
-        #expect(rounds.sorted()[30] <= 9 && rounds.max()! < 40, "\(rounds.sorted())")
-        #expect(Double(right) >= 0.95 * Double(all), "\(right) of \(all)")
-    }
-
-    @Test("Until it knows your eyes, nothing fills and nothing is picked, however long you look")
-    func onlyWatches() {
-        var me = Looker(3)
-        me.picker.show(Looker.pair)
-        for place in [1, 2, 3] { #expect(me.look(place, 5) == nil) }
-    }
-
-    @Test("Resting at the heading picks nothing: at most 1 minute in 20")
-    func resting() {
-        var picks = 0
-        for seed in 1...40 as ClosedRange<UInt64> {
-            var me = Looker(seed)
-            _ = me.getsKnown()
-            me.picker.show(Looker.pair)
-            _ = me.look(1, 0.6); _ = me.look(2, 0.6)
-            for _ in 0..<20 where me.look(nil, 3) != nil { picks += 1; break }
-        }
-        #expect(picks <= 2, "\(picks)")
-    }
-
-    @Test("One long look never answers two screens, for 100 people, and Do it takes longer")
-    func newScreen() {
-        var early = 0, done = 0
+        var right = 0, wrong = 0, all = 0
         for seed in 1...100 as ClosedRange<UInt64> {
             var me = Looker(seed)
-            _ = me.getsKnown()
-            guard me.choose(1).got == 1, me.picker.reader.isSettled else { continue }
-            me.picker.show(Looker.confirm)
-            #expect(me.look(1, 5) == nil, "still the same look, person \(seed)")
-            _ = me.look(nil, 0.7)
-            early += me.look(1, GazePicker.holdS + 0.2) == nil ? 0 : 1
-            done += me.look(1, 1.5) == 1 ? 1 : 0
+            for (want, screen) in [(1, Looker.pair), (2, Looker.confirm), (2, Looker.pair), (3, Looker.pair), (1, Looker.pair), (1, Looker.confirm)] {
+                let got = me.choose(want, on: screen).got
+                all += 1; right += got == want ? 1 : 0; wrong += got != nil && got != want ? 1 : 0
+            }
         }
-        #expect(early == 0 && done >= 80, "\(early) \(done)")
+        #expect(Double(right) >= 0.95 * Double(all) && wrong == 0, "\(right) right, \(wrong) wrong of \(all)")
     }
 
-    @Test("After sitting down again, Do it needs a key until two looks taught how you sit")
-    func settles() {
-        var me = Looker(10)
-        _ = me.getsKnown()
-        var reader = me.picker.reader
-        reader.sitDownAgain()
-        me = Looker(10, reader: reader)
-        me.picker.show(Looker.confirm)
-        _ = me.look(nil, 0.4)
-        #expect(me.look(1, 5) == nil && me.picker.reader.isTrusted)
-        for want in [1, 2, 1] { _ = me.choose(want) }
-        #expect(me.answer(1) == 1)
+    @Test("Reading the choices, resting and looking at the keyboard for a minute pick nothing, for 99 of 100 people")
+    func reading() {
+        var picks = 0
+        for seed in 1...100 as ClosedRange<UInt64> {
+            var me = Looker(seed)
+            #expect(me.look(Looker.heading, 1.5) == nil)
+            me.picker.show(Looker.pair)
+            for i in 0..<30 where me.look(([Looker.heading, Looker.keyboard] + Looker.words)[(i * 7 + Int(seed)) % 5], 2) != nil { picks += 1; break }
+        }
+        #expect(picks <= 1, "\(picks)")
     }
 
-    @Test("With two choices, neither fills before you have seen both")
-    func seesBoth() {
-        var me = Looker(6)
-        _ = me.getsKnown()
-        me.picker.show(Looker.pair)
-        _ = me.look(nil, 0.3)
-        #expect(me.look(1, 2.5) == nil)
-        #expect(me.look(2, 0.5) == nil)
-        #expect(me.look(1, 2) == 1)
+    @Test("One long look never answers two screens, and Do it takes longer")
+    func newScreen() {
+        for seed in 1...40 as ClosedRange<UInt64> {
+            var me = Looker(seed)
+            #expect(me.choose(2, on: Looker.pair).got == 2)
+            me.picker.show(Looker.confirm)
+            #expect(me.look(.right, 5) == nil, "still the same look, person \(seed)")
+            _ = me.look(Looker.heading, 1)
+            #expect(me.look(.right, GazePicker.holdS + 0.3) == nil)
+            #expect(me.look(.right, 1.2) == 1)
+        }
     }
 
-    @Test("Looking away before it is full cancels")
+    @Test("Looking back before it is full cancels")
     func glance() {
         var me = Looker(7)
-        _ = me.getsKnown()
-        me.picker.show(Looker.pair)
-        _ = me.look(1, 0.6); _ = me.look(2, 0.6)
-        for _ in 0..<5 { #expect(me.look(1, 0.9) == nil && me.look(nil, 0.6) == nil) }
+        #expect(me.reads(Looker.pair) == nil)
+        for way in [FarLook.left, .right, .up, .left] { #expect(me.look(way, 1) == nil && me.look(Looker.heading, 0.6) == nil) }
+        #expect(me.look(.up) == 3)
     }
 
-    @Test("Back means the pick was wrong: nothing is learned from it, and after two in a row the eyes only watch")
-    func back() {
-        var me = Looker(8)
-        _ = me.getsKnown()
-        func wrong(_ me: inout Looker) {
-            me.picker.show(Looker.pair)
-            _ = me.look(1, 0.6); _ = me.look(2, 0.6); _ = me.look(1, 0.8)
-            me.picker.picked(1, byEye: true, takesBack: false, runs: false, at: me.t)
-        }
-        func isBack(_ me: inout Looker) { me.picker.show(Looker.confirm); me.picker.picked(2, byEye: false, takesBack: true, runs: false, at: me.t - 5) }
-        let clean = { var c = me; c.picker.picked(3, byEye: false, takesBack: false, runs: false, at: c.t + 9); return c.picker.reader.looks }()
-        wrong(&me); isBack(&me)
-        #expect(me.picker.reader.looks <= clean + 1)
-        let looks = me.picker.reader.looks
-        wrong(&me); isBack(&me)
-        #expect(me.picker.reader.looks == looks && !me.picker.reader.isTrusted)
+    @Test("Past an edge without a choice nothing fills")
+    func nothingThere() {
+        var me = Looker(12)
+        #expect(me.reads(Looker.confirm) == nil)
+        #expect(me.look(.up, 5) == nil)
+        me.picker.show(nil)
+        _ = me.look(Looker.heading, 1)
+        #expect(me.look(.left, 5) == nil)
     }
 
-    @Test("Another seat: it carries on, and what it learned is saved")
+    @Test("Another day, another seat: what it learned is saved and never in the way, for 60 people")
     func anotherSeat() throws {
-        var right = 0, all = 0
-        for seed in 1...40 as ClosedRange<UInt64> {
-            var me = Looker(seed)
-            _ = me.getsKnown()
-            var saved = try JSONDecoder().decode(LiveReader.self, from: JSONEncoder().encode(me.picker.reader))
-            #expect(saved == me.picker.reader && saved.isTrusted)
-            saved.sitDownAgain()
-            var next = Looker(seed, reader: saved)
-            next.me.at = (next.me.at.x + next.me.random() * 40, next.me.at.up + next.me.random() * 25, next.me.at.away + next.me.random() * 80)
-            for i in 0..<9 {
-                let want = [1, 2, 3][i % 3], (got, _) = next.choose(want)
-                right += got == want ? 1 : 0; all += 1
-                if got != 3 { _ = next.answer(got == want ? 1 : 2) }
-            }
-        }
-        #expect(Double(right) >= 0.9 * Double(all), "\(right) of \(all)")
-    }
-
-    @Test("When everything reads too high or too low, as after sitting down again, the eyes still pick right, for 40 people")
-    func shiftedReading() {
         var right = 0, wrong = 0, all = 0
-        for seed in 1...40 as ClosedRange<UInt64> {
-            var known = Looker(seed)
-            _ = known.getsKnown()
-            for way in [-1.0, 1] {
-                // About 32 mm on the screen, what two recordings of one person a minute apart differed by.
-                var me = Looker(seed, reader: known.picker.reader)
-                me.me = known.me
-                me.me.squint.up += way * 32 / me.me.at.away
-                for want in [1, 2] {
-                    me.picker.show(Looker.pair)
-                    let got = me.look(1, 0.6) ?? me.look(2, 0.6) ?? me.look(want, 3)
-                    all += 1; right += got == want ? 1 : 0; wrong += got != nil && got != want ? 1 : 0
-                }
+        for seed in 1...60 as ClosedRange<UInt64> {
+            var before = Looker(seed)
+            for want in [1, 2, 3] { _ = before.choose(want, on: Looker.pair) }
+            let saved = try JSONDecoder().decode(EyeHabits.self, from: JSONEncoder().encode(before.picker.habits))
+            #expect(saved == before.picker.habits && saved.isUsable && saved.rest != nil)
+            var me = Looker(seed, saved)
+            me.me.at = (before.me.at.x + me.me.random() * 40, before.me.at.up + me.me.random() * 25, before.me.at.away + me.me.random() * 80)
+            // Four recordings of one person rested up to 0.08 apart in height.
+            me.me.squint.up += me.me.random() * 0.12
+            for want in [1, 2, 3] {
+                let got = me.choose(want, on: Looker.pair).got
+                all += 1; right += got == want ? 1 : 0; wrong += got != nil && got != want ? 1 : 0
             }
         }
-        #expect(Double(right) >= 0.95 * Double(all) && wrong <= all / 50, "\(right) right, \(wrong) wrong of \(all)")
+        #expect(Double(right) >= 0.95 * Double(all) && wrong <= 1, "\(right) right, \(wrong) wrong of \(all)")
     }
 
-    @Test("Resting at the heading picks nothing either when everything reads too high or too low: at most 1 minute in 20")
-    func shiftedResting() {
-        var picks = 0, all = 0
-        for seed in 1...40 as ClosedRange<UInt64> {
-            var known = Looker(seed)
-            _ = known.getsKnown()
-            for shift in [-30.0, -15, 15, 30] {
-                var me = Looker(seed, reader: known.picker.reader)
-                me.me = known.me
-                me.me.squint.up += shift / me.me.at.away
-                me.picker.show(Looker.pair)
-                all += 1
-                guard me.look(1, 0.5) == nil, me.look(2, 0.5) == nil else { continue }
-                for _ in 0..<10 where me.look(nil, 3) != nil { picks += 1; break }
-            }
+    @Test("It starts right even when you don't look at the middle first, for 60 people")
+    func startsAside() {
+        var wrong = 0, right = 0
+        for seed in 1...60 as ClosedRange<UInt64> {
+            var before = Looker(seed)
+            for want in [1, 2] { _ = before.choose(want, on: Looker.pair) }
+            var me = Looker(seed, before.picker.habits)
+            me.picker.show(Looker.pair)
+            var got = me.look(Looker.words[0], 1.5) ?? me.look(Looker.words[1], 3)
+            wrong += got == nil ? 0 : 1
+            got = got ?? me.look(.right)
+            right += got == 2 ? 1 : 0
         }
-        #expect(picks <= all / 40, "\(picks) of \(all)")
+        // These eyes move about twice as far while reading as the one real person's did, so a three second stare at a choice may count.
+        #expect(wrong <= 5 && right >= 57, "\(wrong) wrong, \(right) right of 60")
     }
 
-    @Test("Looks at the keyboard don't move the places, for 40 people")
-    func keyboard() {
-        var right = 0, all = 0
+    @Test("Turning your head to someone picks nothing, and coming back works at once")
+    func turnsAway() {
         for seed in 1...40 as ClosedRange<UInt64> {
             var me = Looker(seed)
-            _ = me.getsKnown()
-            me.picker.show(Looker.pair)
-            let end = me.t + 6
-            while me.t < end { me.t += 1 / Looker.perSecond; _ = me.picker.feed(me.me.look(ScreenPoint(x: 0, y: 330)), at: me.t) }
-            for want in [1, 2] {
-                me.picker.show(Looker.pair)
-                all += 1; right += (me.look(1, 0.6) ?? me.look(2, 0.6) ?? me.look(want, 3)) == want ? 1 : 0
+            #expect(me.reads(Looker.pair) == nil)
+            let still = me.me.turned
+            for way in [-1.0, 1] {
+                me.me.turned.x = still.x + way * 0.45
+                #expect(me.look(way < 0 ? .right : .left, 3) == nil && me.look(ScreenPoint(x: -way * 600, y: 100), 0.5) == nil)
+                me.me.turned = still
+                #expect(me.look(Looker.heading, 0.8) == nil)
             }
+            #expect(me.look(.left) == 1)
         }
-        #expect(Double(right) >= 0.95 * Double(all), "\(right) of \(all)")
     }
 
-    @Test("Many rounds of sitting down again never make it less sure than at first")
-    func neverLost() {
-        var reader = LiveReader()
-        for _ in 0..<500 { reader.sitDownAgain() }
-        #expect(reader == LiveReader())
+    @Test("When you or the Mac moved for good, it finds the new middle by itself")
+    func moved() {
+        for seed in 1...20 as ClosedRange<UInt64> {
+            var me = Looker(seed)
+            #expect(me.reads(Looker.pair) == nil)
+            me.me.turned.x += 0.35
+            #expect(me.look(Looker.heading, 7) == nil)
+            #expect(me.look(.right) == 2)
+        }
+    }
+
+    @Test("A wrong middle is noticed when you use the keys")
+    func wrongMiddle() throws {
+        var habits = EyeHabits()
+        habits.rest = [0.35, 0.3]
+        var me = Looker(5, habits)
+        _ = me.reads(Looker.pair)
+        me.picker.picked(byEye: false, takesBack: false, runs: false)
+        #expect(me.choose(2, on: Looker.pair).got == 2)
+    }
+
+    @Test("Back means the pick was wrong: nothing is learned from it")
+    func back() {
+        var me = Looker(8), fresh = EyeHabits()
+        #expect(me.choose(1, on: Looker.pair).got == 1)
+        #expect(me.picker.habits.reach == fresh.reach, "not before the next pick")
+        var wrong = me
+        wrong.picker.picked(byEye: false, takesBack: true, runs: false)
+        #expect(wrong.picker.habits.reach == fresh.reach)
+        me.picker.picked(byEye: false, takesBack: false, runs: true)
+        #expect(me.picker.habits.reach[0] != fresh.reach[0] && me.picker.habits.reach[1] == fresh.reach[1])
+        for _ in 0..<50 { fresh.learn(.left, 0.01); fresh.learn(.up, 9) }
+        #expect(fresh.isUsable && fresh.reach == [EyeHabits.least[0], 0.11, EyeHabits.most])
+    }
+
+    @Test("Broken saved numbers don't count")
+    func brokenSave() throws {
+        for odd in [#"{"reach":[1]}"#, #"{"reach":[0,0,0]}"#, #"{"reach":[0.11,0.11,0.142],"rest":[1]}"#, #"{"reach":[0.11,0.11,0.142],"rest":[0,40]}"#] {
+            #expect(try !JSONDecoder().decode(EyeHabits.self, from: Data(odd.utf8)).isUsable)
+        }
+        #expect(EyeHabits().isUsable)
     }
 
     @Test("Closed eyes, a blink and nobody there")
     func eyesGone() {
         var me = Looker(9)
-        _ = me.getsKnown()
-        me.picker.show(Looker.pair)
-        _ = me.look(1, 0.6); _ = me.look(2, 0.6); _ = me.look(1, 0.8)
+        #expect(me.reads(Looker.pair) == nil && me.look(.left, 1.1) == nil)
         guard case .holding(1, let before) = me.picker.feed(nil, at: me.t + 0.1) else { Issue.record("a blink ended the look"); return }
         #expect(before > 0.2)
         #expect(me.picker.feed(nil, at: me.t + 0.6) == .noEyes)
@@ -254,20 +205,18 @@ struct EyePickTests {
         #expect(me.picker.feed(EyeSample(iris: [.nan, 0, 0, 0, 0.3]), at: me.t + 0.8) == .noEyes)
     }
 
-    @Test("The places on the screen lie where the panel draws them")
-    func zones() {
-        let zones = PickZones(width: 344, height: 223)
-        for place in 1...3 { #expect(zones.place(at: zones.middle(of: place)) == place) }
-        #expect(zones.place(at: ScreenPoint(x: 0, y: 116)) == nil)
-        #expect(PickZones.begins <= PickZones.rowPart && 2 * PickZones.rowPart + PickZones.sideRows < 1)
+    @Test("Every place has its own edge: Neither is up, Do it is right and Back is left")
+    func edges() {
+        #expect((1...3).map(Looker.pair.look) == [.left, .right, .up] && FarLook.allCases.map(Looker.pair.place) == [1, 2, 3])
+        #expect(Looker.confirm.look(for: 1) == .right && Looker.confirm.look(for: 2) == .left && Looker.confirm.place(at: .up) == nil)
     }
 
-    @Test("A dot test done before counts, so nobody repeats it")
+    @Test("A dot test done before counts for the next one")
     func earlierTest() throws {
         var me = Sitter.anyone(4), test = DotTest(width: 302, height: 196), live = LiveReader()
         me.take(&test)
         DotTest.replay(try JSONDecoder().decode(DotTest.Report.self, from: JSONEncoder().encode(test.report)), into: &live)
-        #expect(live.looks == test.dots.count && live.isTrusted)
+        #expect(live.looks == test.dots.count)
     }
 
     @Test("Google's model follows drawn eyes, through the app's own reader", .enabled(if: EyeCamera.hasIris))

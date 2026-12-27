@@ -49,8 +49,8 @@ final class PickPanel: FloatingPanel {
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
 }
 
-/// Two choices to compare, one above the other, and a way out. They never change places.
-/// With eye movements the choices lie along the top and bottom of the screen and "Neither" at the right edge: the one you look at fills up.
+/// Two choices to compare, one above the other, and a way out.
+/// With eye movements they lie side by side with the way out above them, and each points past an edge of the screen: look there and it fills up.
 struct PickView: View {
     private static let headerHeight: CGFloat = 86, rowHeight: CGFloat = 112, neitherHeight: CGFloat = 64
     static let size = CGSize(width: Grid8.barWidth, height: headerHeight + 2 * rowHeight + neitherHeight + 3)
@@ -77,29 +77,27 @@ struct PickView: View {
         .overlay(Rectangle().strokeBorder(Ink.rule, lineWidth: 1))
     }
 
-    /// The parts are those of `PickZones`, which knows where you look.
+    /// Near the middle, so that reading a choice never comes close to looking past the edge.
     private func spread(_ area: CGSize) -> some View {
-        let row = area.height * PickZones.rowPart
-        return ZStack {
-            VStack(spacing: 0) {
-                place(1, big: true).frame(height: row)
-                Spacer(minLength: 0)
-                place(2, big: true).frame(height: row)
-            }
+        VStack(spacing: 16) {
+            place(PickScreen.neither, big: true)
+                .frame(width: area.width * 0.3, height: area.height * 0.12)
+                .opacity(vm.pickScreen?.has(PickScreen.neither) ?? false ? 1 : 0)
             VStack(alignment: .leading, spacing: 12) {
                 header
                 cameraLine
             }
             .padding(Grid8.barMargin)
-            .frame(width: min(Grid8.barWidth, area.width * 0.5))
             .background(Ink.paper)
             .overlay(Rectangle().strokeBorder(Ink.rule, lineWidth: 1))
-            if vm.pickScreen?.has(PickScreen.neither) ?? false {
-                place(PickScreen.neither, big: true)
-                    .frame(width: area.width * PickZones.sidePart, height: area.height * PickZones.sideRows)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
+            HStack(spacing: 16) {
+                place(vm.pickScreen?.place(at: .left) ?? 1, big: true)
+                place(vm.pickScreen?.place(at: .right) ?? 2, big: true)
             }
+            .frame(height: area.height * 0.3)
         }
+        .frame(width: area.width * 0.7)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var header: some View {
@@ -130,9 +128,7 @@ struct PickView: View {
     private var cameraText: String {
         guard let state = eyes.state else { return "\(eyes.problem ?? "Camera off"). Use the keys 1 to 3" }
         if state == .noEyes { return "Camera on. Can’t see your eyes" }
-        if eyes.isTrusted, !eyes.isSettled, vm.pickScreen?.runs(1) == true { return "Camera on. Press 1 to do it. After a few picks, looking is enough" }
-        return eyes.isTrusted ? "Camera on. Look at your choice until it is full, or away to cancel"
-                              : "Camera on. Learning your eyes: look at your choice and press 1, 2 or 3"
+        return "Camera on. Look well past the edge an arrow points to until the sound, or back here to cancel"
     }
 
     // MARK: Places
@@ -161,8 +157,10 @@ struct PickView: View {
 
     private func words(_ n: Int, _ label: String, _ option: PickOption?, there: Bool, big: Bool, filled: Bool) -> some View {
         let isOut = n == PickScreen.neither, dim = vm.pickBusy == nil ? 1 : 0.35
+        let look = vm.pickScreen?.look(for: n), tint = filled ? Ink.paper : there ? Ink.quiet : Ink.rule
         return HStack(alignment: .firstTextBaseline, spacing: 0) {
-            Text("\(n)").font(big && !isOut ? .title : .head).foregroundStyle(filled ? Ink.paper : there ? Ink.quiet : Ink.rule)
+            if big, look != .right { Self.arrow(look).foregroundStyle(tint).padding(.trailing, 16) }
+            Text("\(n)").font(big && !isOut ? .title : .head).foregroundStyle(tint)
                 .frame(width: big ? nil : 44, alignment: .leading).padding(.trailing, big ? 16 : 0)
             VStack(alignment: .leading, spacing: 6) {
                 Text(label + (option?.isGroup == true ? " …" : ""))
@@ -174,11 +172,14 @@ struct PickView: View {
                 }
             }
             .multilineTextAlignment(.leading)
-            if !big { Spacer(minLength: 0) }
+            if !big { Spacer(minLength: 0) } else if look == .right { Self.arrow(look).foregroundStyle(tint).padding(.leading, 16) }
         }
         .opacity(dim)
         .padding(Grid8.barMargin)
-        .frame(maxWidth: big && !isOut ? 900 : .infinity)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private static func arrow(_ look: FarLook?) -> some View {
+        Image(systemName: look == .up ? "arrow.up" : look == .right ? "arrow.right" : "arrow.left").font(.head).opacity(look == nil ? 0 : 1).accessibilityHidden(true)
     }
 }

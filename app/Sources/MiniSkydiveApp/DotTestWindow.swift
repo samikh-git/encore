@@ -3,20 +3,20 @@ import AppKit
 import MiniSkydiveKit
 import SwiftUI
 
-/// Covers the screen under the camera, because the dots go to its edges.
-final class DotTestWindow: NSPanel {
-    private weak var eyes: EyeControl?
+/// Covers the screen under the camera, because the dots go to its edges. Esc closes it.
+final class EyeTestWindow: NSPanel {
+    private let close: () -> Void
 
-    init(eyes: EyeControl) {
-        self.eyes = eyes
+    init(_ name: String, _ view: some View, close: @escaping () -> Void) {
+        self.close = close
         super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        title = "Dot test"
+        title = name
         level = .screenSaver
         backgroundColor = .white
         hidesOnDeactivate = false
         isReleasedWhenClosed = false
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-        contentView = NSHostingView(rootView: DotTestView(eyes: eyes))
+        contentView = NSHostingView(rootView: view)
     }
     override var canBecomeKey: Bool { true }
 
@@ -27,7 +27,7 @@ final class DotTestWindow: NSPanel {
     }
 
     override func sendEvent(_ event: NSEvent) {
-        if event.type == .keyDown, event.keyCode == MiniSkydiveConstants.escapeKeyCode { eyes?.closeDots(); return }
+        if event.type == .keyDown, event.keyCode == MiniSkydiveConstants.escapeKeyCode { close(); return }
         super.sendEvent(event)
     }
 }
@@ -61,16 +61,7 @@ struct DotTestView: View {
     }
 
     private func message(_ title: String, _ text: String? = nil, start: String, _ go: @escaping () -> Void) -> some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text(title).font(.title).foregroundStyle(Ink.text)
-            if let text { Text(text).font(.body13).foregroundStyle(Ink.text) }
-            HStack(spacing: 16) {
-                Button(start, action: go).buttonStyle(BlockButton())
-                Button("Close") { eyes.closeDots() }.buttonStyle(WordButton())
-            }
-        }
-        .fixedSize(horizontal: false, vertical: true)
-        .frame(width: Self.sheet, alignment: .leading)
+        EyeTestMessage(title: title, text: text, start: start, go: go) { eyes.closeDots() }
     }
 
     // MARK: Results
@@ -131,8 +122,25 @@ struct DotTestView: View {
     }
 }
 
+/// What a test says before it begins, or when it couldn't.
+struct EyeTestMessage: View {
+    var title: String, text: String?, start: String, go: () -> Void, close: () -> Void
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text(title).font(.title).foregroundStyle(Ink.text)
+            if let text { Text(text).font(.body13).foregroundStyle(Ink.text) }
+            HStack(spacing: 16) {
+                Button(start, action: go).buttonStyle(BlockButton())
+                Button("Close", action: close).buttonStyle(WordButton())
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(width: DotTestView.sheet, alignment: .leading)
+    }
+}
+
 /// Shrinks to its middle, which draws the eyes there.
-private struct DotMark: View {
+struct DotMark: View {
     var since: Double
     var body: some View {
         TimelineView(.animation) { _ in

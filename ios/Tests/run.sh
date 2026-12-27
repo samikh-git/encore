@@ -12,7 +12,7 @@ catalyst=(-typecheck -swift-version 5 -target "arm64-apple-ios$level-macabi" -sd
 { echo "import Foundation"; sed -n '/^struct OpenedApp/,/^}/p' PhoneControl/FlightDriver.swift; } >"$out/OpenedApp.swift"
 ( swiftc -swift-version 5 -o "$out/checks" Tests/main.swift "$out/OpenedApp.swift" Route/RecoveryRoute.swift \
     PhoneControl/{FlightFault,FlightSupport,FlightOpening,FlightPort,TapReceipt,ScreenPose,PairStore,LiveParts}.swift \
-    Brain/{Command,Safety,Words,Mind,Notes,Heard,Wish,Names,TalkBack}.swift && "$out/checks" ) & logic=$!
+    Brain/{Command,Safety,Words,Mind,Notes,Record,Heard,Wish,Names,TalkBack}.swift && "$out/checks" ) & logic=$!
 # Xcode's own control files, under the names the mirror gives them, when this Mac has that version.
 ( python3 -I - "$out/assets" <<'PY' && export FLIGHT_TEST_ASSETS="$out/assets" || echo "Xcode's matching control files aren't here, so only made-up ones are checked"
 import pathlib, plistlib, shutil, sys
@@ -34,6 +34,7 @@ PY
 ( swiftc "${catalyst[@]}" -parse-as-library -application-extension Route/*.swift ) & route=$!
 bad=0
 python3 Tools/words.py --check || bad=1
+python3 Tests/runs.py || bad=1
 # The app needs iPhone-only parts (Dynamic Island, background tasks), so this check uses Xcode's iPhone files.
 iphone=(-typecheck -swift-version 5 -parse-as-library -target arm64-apple-ios27.0 -sdk "$(xcrun --sdk iphoneos --show-sdk-path)")
 ( swiftc "${iphone[@]}" -application-extension Island/*.swift App/Swiss.swift ) & island=$!

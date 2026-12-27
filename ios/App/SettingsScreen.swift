@@ -46,6 +46,7 @@ struct SettingsScreen: View {
     @State private var removing = false
     @AppStorage(Speaker.on) private var speaks = false
     @AppStorage(Learner.setting) private var learns = true
+    @AppStorage(Record.setting) private var keepsRuns = false
 
     var body: some View {
         Group {
@@ -131,6 +132,8 @@ struct SettingsScreen: View {
             SettingRow("Names", nameCount) { part = .names }
             SettingRow("Memory", learns ? "On" : "Off", action: memory)
             SettingRow("Connection", "Test", action: testTap)
+            SettingToggle("Keep runs", $keepsRuns, info: "For Raindrop Workshop on your Mac: your last 100 requests with each step, what it tapped and how long it took. No screenshots. They stay on this iPhone until your Mac fetches them. Turning this off deletes them here.")
+                .onChange(of: keepsRuns) { if !keepsRuns { Record.erase() } }
         }
     }
     /// Without the company and the date.

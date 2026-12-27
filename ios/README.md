@@ -34,7 +34,8 @@ writes while the next one is still coming. It runs on the phone alone, with your
 - **The key from your Mac:** Settings › Model › Send to iPhone on the Mac shows a code. Get key from Mac on the phone
   (on the first key screen, or in Settings › AI) scans it.
   The code never holds the key, works once and lasts two minutes. The key travels encrypted over your own Wi-Fi.
-- **Settings on the phone:** AI, Talk back, Names, Memory and Connection (the tap test).
+- **Settings on the phone:** AI, Talk back, Names, Memory, Connection (the tap test) and Keep runs.
+- **Runs in Raindrop Workshop:** see [below](#runs-in-raindrop).
 
 ## What leaves the phone
 
@@ -50,6 +51,26 @@ This goes to OpenRouter and the company behind the model, using your key:
 - with an OpenRouter voice, the words Encore speaks, which also go to the company behind the voice
 
 Settings › AI › Private providers only asks for companies that say they neither keep nor train on what they get.
+
+## Runs in Raindrop
+
+To see what Encore did and why something went wrong. Off unless you turn on Settings › Keep runs. Then the iPhone keeps your last 100 requests:
+
+- what you asked, corrections, Encore's questions and your answers
+- each step, with the name of what it tapped, its result and how long it took
+- what the safety check decided, how the task ended, and technical problems
+
+It never keeps pictures, the words read on screen, the text of an answer, or typed text that your request didn't say. Requests, names of what
+was tapped, and the short summary at the end can still be private.
+
+With Raindrop Workshop running on your Mac, fetch what is new:
+
+    uv run Tools/runs.py
+
+The Mac gets the file over Xcode's connection to your iPhone, which has to be unlocked, and hands it to Workshop at `127.0.0.1:5899`. Nothing goes
+to Raindrop's own servers. Workshop shows real tasks as `encore.iphone` and scripted tests as `encore.iphone.test`. The length it shows
+runs until the Mac fetched the run; `seconds` has the real one. Turning Keep runs off, or erasing the memory, deletes the runs on the
+iPhone, not those already in Workshop.
 
 ## Build
 
@@ -67,6 +88,7 @@ Needs an iPhone on iOS 27 in Developer Mode, macOS 26.6 or later, Xcode 27, Rust
 - `Route`: the local VPN, which only turns packets from this phone back to it
 - `Native`: the Rust library that speaks to Apple's developer services
 - `Tests/run.sh`: checks that need no phone
+- `Tools/runs.py`: fetches kept runs for Raindrop Workshop
 - `Tools/words.py`: copies the risky-word lists from the Mac agent
 
 If Apple's control files are missing (a restart can remove them), the app offers to install them. It
@@ -119,4 +141,5 @@ Other switches:
 - `ENCORE_PAGE`: open on `settings`, `memory` or `voice`
 - `ENCORE_PART`: with `ENCORE_PAGE=settings`, open the `ai` or `names` page
 - `ENCORE_INFO`: open the information popovers by themselves
+- `ENCORE_KEEP_RUNS`: `on` or `off` sets Settings › Keep runs
 - `ENCORE_STILL`: work from screenshots, without the live video

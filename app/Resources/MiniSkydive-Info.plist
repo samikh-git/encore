@@ -35,7 +35,7 @@
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Encore listens while Live is on.</string>
 	<key>NSCameraUsageDescription</key>
-	<string>Encore sees which square you look at, if you turn on eye movements in Pick mode. The picture stays on this Mac.</string>
+	<string>Encore sees where you look, if you turn on eye movements in Pick mode. The picture stays on this Mac.</string>
 	<key>NSAppleEventsUsageDescription</key>
 	<string>Encore opens and switches between apps for you.</string>
 	<key>NSAccessibilityUsageDescription</key>

@@ -141,7 +141,7 @@ def read_pairs(log: Path) -> list[Pair]:
 
 
 def compare(pairs: Sequence[Pair]) -> str:
-    """Does the likelier one win, and does the top one win more than half the time?"""
+    """Does the likelier one win, and does the first one win more than half the time?"""
     if not pairs:
         return ""
     won = [x for x in pairs if x.took]
@@ -150,7 +150,7 @@ def compare(pairs: Sequence[Pair]) -> str:
     if apart:
         text += f" The one thought likelier won {sum((x.took == x.top) == (x.p_top > x.p_bottom) for x in apart) / len(apart):.0%}."
     if won:
-        text += f" The top one won {sum(x.took == x.top for x in won) / len(won):.0%}, and 50% would mean its place doesn't matter."
+        text += f" The first one, on top or on the left, won {sum(x.took == x.top for x in won) / len(won):.0%}, and 50% would mean its place doesn't matter."
     return text
 
 

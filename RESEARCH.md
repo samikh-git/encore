@@ -136,8 +136,8 @@ The log stays in Encore's `runs` folder on your Mac, and we don't receive it. To
 things, such as past requests with their app, what you turned down and what you spelled.
 
 You can also pick by looking (off by default, see the [README](README.md#use)). Of this, the activity log only notes that a pick was made by
-eyes. What Encore learns about your eyes is kept as numbers in its settings, and the optional dot test saves its measurements, also numbers,
-in a file on your Mac. Camera pictures are not kept.
+eyes. What Encore learns about your eyes is kept as numbers in its settings, and the optional dot and spot tests save their measurements,
+also numbers, in files on your Mac. Camera pictures are not kept.
 
 **First look, 25 December:** of 52 earlier requests, three guesses from the past alone would have had 13% with memory, 15% with habit and
 13% with your most frequent requests. That is a difference of one request, on one day of mostly one-off requests, so it says nothing yet.

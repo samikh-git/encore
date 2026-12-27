@@ -8,17 +8,14 @@ import SwiftUI
 @MainActor
 final class EyeControl: ObservableObject {
     static let forgottenS = 120.0
-    static let sameSeatS = 600.0
 
     @Published private(set) var isOn: Bool
     /// Nil while the camera is off.
     @Published private(set) var state: GazeState?
-    /// Right often enough to pick. Until then it watches and learns from the keys and the mouse.
-    @Published private(set) var isTrusted = false
-    /// ... and it has seen how you sit now, so "Do it" works by looking too.
-    @Published private(set) var isSettled = false
     /// Measures where on the screen you look.
     @Published private(set) var dots: DotTest?
+    /// Finds the places it tells apart best.
+    @Published private(set) var spots: SpotTest?
     /// Why it isn't watching, in words for the panel or Settings.
     @Published private(set) var problem: String?
 
@@ -30,9 +27,14 @@ final class EyeControl: ObservableObject {
     private var picker: GazePicker?
     private var watching = false
     private var lastChange = 0.0
-    private var lastRound: Double?
-    private var dotsWindow: DotTestWindow?
-    /// What it learned about your eyes so far. Numbers only.
+    private var dotsWindow: EyeTestWindow?
+    private var spotsWindow: EyeTestWindow?
+    /// Where your eyes rest and how far they go. Numbers only.
+    private var habits: EyeHabits {
+        get { defaults.data(forKey: "ms.eyeHabits").flatMap { try? JSONDecoder().decode(EyeHabits.self, from: $0) }.flatMap { $0.isUsable ? $0 : nil } ?? EyeHabits() }
+        set { if newValue.isUsable, let data = try? JSONEncoder().encode(newValue) { defaults.set(data, forKey: "ms.eyeHabits") } }
+    }
+    /// What the dot test learned about the places on the screen. Numbers only.
     private var live: LiveReader {
         get {
             if let saved = defaults.data(forKey: "ms.eyeLive").flatMap({ try? JSONDecoder().decode(LiveReader.self, from: $0) }), saved.isUsable { return saved }
@@ -70,7 +72,7 @@ final class EyeControl: ObservableObject {
     }
 
     /// Starts afresh, for someone else at this Mac.
-    func forget() { live = LiveReader() }
+    func forget() { live = LiveReader(); habits = EyeHabits() }
 
     private func withCamera(_ go: @escaping () -> Void) {
         problem = nil
@@ -111,7 +113,7 @@ final class EyeControl: ObservableObject {
         withCamera { [self] in
             guard let screen = Self.screen, let size = Self.millimetres(screen) else { return problem = "This screen’s size isn’t known" }
             dots = DotTest(width: size.width, height: size.height, live: live)
-            if dotsWindow == nil { dotsWindow = DotTestWindow(eyes: self) }
+            if dotsWindow == nil { dotsWindow = EyeTestWindow("Dot test", DotTestView(eyes: self)) { [weak self] in self?.closeDots() } }
             dotsWindow?.present(on: screen)
             watch()
         }
@@ -141,21 +143,53 @@ final class EyeControl: ObservableObject {
         write(data, "dot-test")
     }
 
+    // MARK: Spot test
+
+    func startSpots() {
+        guard !watching || spots != nil else { return problem = "Close the Pick panel first" }
+        withCamera { [self] in
+            guard let screen = Self.screen, let size = Self.millimetres(screen) else { return problem = "This screen’s size isn’t known" }
+            let before = (try? Data(contentsOf: Self.folder.appendingPathComponent("spot-test.json"))).flatMap { try? JSONDecoder().decode(SpotTest.Report.self, from: $0) }
+            spots = SpotTest(width: size.width, height: size.height, before: before)
+            if spotsWindow == nil { spotsWindow = EyeTestWindow("Spot test", SpotTestView(eyes: self)) { [weak self] in self?.closeSpots() } }
+            spotsWindow?.present(on: screen)
+            watch()
+        }
+    }
+
+    func beginSpots() {
+        lastChange = ProcessInfo.processInfo.systemUptime
+        spots?.begin(at: lastChange)
+    }
+
+    func closeSpots() {
+        guard spots != nil else { return }
+        spots = nil
+        spotsWindow?.orderOut(nil)
+        stop()
+    }
+
+    private func saw(_ sample: EyeSample?, at t: Double, in test: SpotTest) {
+        var now = test
+        now.feed(sample, at: t)
+        spots = now
+        guard test.isRunning, now.step != test.step else { return }
+        // You can't see the screen while you look past it, so a sound says when to come back.
+        if case .look = now.step {} else { NSSound(named: "Pop")?.play() }
+        guard !now.isRunning else { return }
+        stop()
+        if now.step == .done, let data = try? JSONEncoder().encode(now.report) { write(data, "spot-test") }
+    }
+
     // MARK: Picking
 
     func beginRound() {
-        closeDots()  // one use of the camera at a time
+        closeDots(); closeSpots()  // one use of the camera at a time
         guard isOn else { return }
         problem = nil
         guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized else { return problem = "Encore may not use the camera" }
         guard EyeCamera.hasIris else { return problem = "Google’s iris model is missing" }
-        guard let screen = Self.screen, let size = Self.millimetres(screen) else { return problem = "This screen’s size isn’t known" }
-        var reader = live
-        let now = ProcessInfo.processInfo.systemUptime
-        if now - (lastRound ?? -.infinity) > Self.sameSeatS { reader.sitDownAgain() }
-        lastRound = now
-        picker = GazePicker(reader: reader, zones: PickZones(width: size.width, height: size.height))
-        (isTrusted, isSettled) = (reader.isTrusted, reader.isSettled)
+        picker = GazePicker(habits)
         watch()
     }
 
@@ -166,15 +200,13 @@ final class EyeControl: ObservableObject {
         if screen != nil { lastChange = ProcessInfo.processInfo.systemUptime }
     }
 
-    /// Every pick teaches it where you looked, whether by eye, key or mouse. "Back" takes the last lesson back.
+    /// Every pick by eye teaches it how far you look, unless "Back" takes it back.
     func picked(_ place: Int, on screen: PickScreen, byEye: Bool) {
-        guard picker != nil, watching else { return }
-        picker!.picked(place, byEye: byEye, takesBack: screen.takesBack(place), runs: screen.runs(place), at: ProcessInfo.processInfo.systemUptime)
-        (isTrusted, isSettled) = (picker!.reader.isTrusted, picker!.reader.isSettled)
+        picker?.picked(byEye: byEye, takesBack: screen.takesBack(place), runs: screen.runs(place))
     }
 
     func endRound() {
-        if let picker { live = picker.reader }
+        if let picker { habits = picker.habits }
         picker = nil
         stop()
     }
@@ -198,7 +230,7 @@ final class EyeControl: ObservableObject {
         guard watching else { return }
         problem = text
         stop()
-        if dots != nil { closeDots(); problem = text }
+        if dots != nil || spots != nil { closeDots(); closeSpots(); problem = text }
     }
 
     private func saw(_ sample: EyeSample?, at t: Double) {
@@ -216,9 +248,13 @@ final class EyeControl: ObservableObject {
             }
             return
         }
+        if let spots { return saw(sample, at: t, in: spots) }
         guard picker != nil else { return }
         let next = picker!.feed(sample, at: t)
         if next != state { state = next }
-        if case .picked(let place) = next { onPick?(place) }
+        guard case .picked(let place) = next else { return }
+        // You can't see it fill while you look past the screen, so a sound says when to come back.
+        NSSound(named: "Pop")?.play()
+        onPick?(place)
     }
 }

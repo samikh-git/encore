@@ -49,6 +49,8 @@ import UIKit
     private var arrival: (process: Int32, at: ContinuousClock.Instant)?
     private var last: (request: String, ending: String, at: ContinuousClock.Instant)?
     private var trace = Trace()
+    /// The same task with its steps, for the owner's Mac, if they want that.
+    private var record = Record()
     /// How often something was heard since the last task that wasn't meant for Encore.
     private var passed = 0
     /// The app opened while the owner was still speaking.
@@ -69,6 +71,9 @@ import UIKit
     static let steps = 40, patience = 45
 
     init() {
+        #if DEBUG
+        if let keeps = ProcessInfo.processInfo.environment["ENCORE_KEEP_RUNS"] { UserDefaults.standard.set(keeps == "on", forKey: Record.setting) }
+        #endif
         IslandHands.stop = { [weak self] in if self?.busy == true { self?.stop() } else { self?.voice?.end() } }
         IslandHands.answer = { [weak self] id, yes in self?.reply(yes ? "yes" : nil, to: id) }
         NotificationCenter.default.addObserver(forName: UIApplication.protectedDataWillBecomeUnavailableNotification, object: nil, queue: .main) { [weak self] _ in
@@ -100,6 +105,8 @@ import UIKit
         (arrival, fronting, ahead, hidden) = (nil, false, nil, true)
         story = Story(request: goal, spoken: spoken)
         trace = Trace(spoken: spoken, model: (mind as? OpenRouter)?.model ?? "script")
+        let thread = before(within: 30) == nil ? UUID().uuidString : record.thread
+        record = Record(thread: thread, request: String(goal.prefix(600)), spoken: spoken, model: trace.model)
         if let quietFor { trace.add("speech ended", quietFor) }
         if passed > 0 { trace.add("heard before, not meant", passed); passed = 0 }
         // "and write to Anna", said right after "open Gmail", belongs to it.
@@ -142,6 +149,8 @@ import UIKit
             keepFailure(ending)
             learner.keep(story, mind)
             trace.save()
+            record.end(ending.record, answers: story.replies)
+            if UserDefaults.standard.bool(forKey: Record.setting) { record.keep() }
             last = (([goal] + wish.later).joined(separator: ". Then: "), ending.record, .now)
             hold?.end()
             hold = nil
@@ -245,7 +254,9 @@ import UIKit
         note("asks: \(verdict.reason)")
         await island?.show(words, question: asked + 1)
         if try await !reveal("allow once", driver) { await front(driver) }
-        return try await ask(.approve, words, within: Self.patience) != nil
+        let began = ContinuousClock.now, allowed = try await ask(.approve, words, within: Self.patience) != nil
+        record.add(.owner, "asked to allow", on: verdict.reason, result: allowed ? "Allowed" : "Not allowed", took: ms(since: began))
+        return allowed
     }
     /// Opens Encore's island as a long press does, and reads the screen to be sure. iOS keeps it closed during a Focus.
     private func reveal(_ words: String, _ driver: FlightDriver) async throws -> Bool {
@@ -324,6 +335,7 @@ import UIKit
                     heard = []
                     wish.add(said)
                     story.lines.append("USER: \(said.prefix { $0 != "\n" })")
+                    record.add(.owner, "owner said", on: String(said.prefix { $0 != "\n" }))
                     words = Wish.changed(said) + opened
                 }
                 forget(&turns)
@@ -406,7 +418,7 @@ import UIKit
         try Task.checkCancellation()
         tell(command, 1)
         guard case .did = try await carry(command, nil, "", NoMind(), driver) else { return nil }
-        story.add(command)
+        logStep(command, since: began)
         mark("plain " + command.kind, ms(since: began))
         note("   plain \(command.record) \(ms(since: began)) ms")
         guard rest == nil else { return "" }
@@ -468,18 +480,21 @@ import UIKit
                     }
                 }
                 tell(command, number)
-                let carried = try await carry(command, command.aims ? model : now, goal, mind, driver)
+                let from = ContinuousClock.now, carried = try await carry(command, command.aims ? model : now, goal, mind, driver)
                 switch carried {
-                case .over(let ending): row.ending = ending; return row
+                case .over(let ending):
+                    record.step(story.kept(command), failed: "Not done, and the task ended here.", took: ms(since: from))
+                    row.ending = ending
+                    return row
                 case .told(let words):
                     seen = true
                     note("   \(words)")
-                    story.add(command, failed: words)
+                    logStep(command, failed: words, since: from)
                     ended(words)
                 case .did(let words, let new):
                     if !command.confirmed { seen = true }
                     note("   \(words)")
-                    story.add(command)
+                    logStep(command, since: from)
                     did += 1
                     acted = .now
                     before = command
@@ -509,7 +524,9 @@ import UIKit
     private func question(_ words: String, _ look: Look?, _ row: Row, _ driver: FlightDriver) async throws -> Row {
         var row = row
         if voice?.speaks == true { voice?.say(words) } else if away, UIApplication.shared.applicationState != .active { await front(driver) }
-        guard let answer = try await ask(.reply, words, within: 180) else { row.ending = .stopped("No answer came, so Encore stopped."); return row }
+        let began = ContinuousClock.now, said = try await ask(.reply, words, within: 180)
+        record.add(.owner, "asked the owner", on: words, result: said ?? "No answer", took: ms(since: began))
+        guard let answer = said else { row.ending = .stopped("No answer came, so Encore stopped."); return row }
         row.result = "The owner answered: \(answer)"
         story.lines.append("USER: \(answer)")
         if let look, away, UIApplication.shared.applicationState == .active { _ = await driver.bringBack(look.process); fronting = false }
@@ -792,6 +809,7 @@ import UIKit
         catch { opinion = Opinion() }   // No second opinion: the owner decides.
         try Task.checkCancellation()
         mark("safety check", ms(since: began))
+        record.add(.check, "safety check", on: story.kept(command), result: "\(opinion.effect), \(opinion.requested ? "requested" : "not requested")\(opinion.onTarget ? "" : ", wrong target")", took: ms(since: began))
         note("   check \(ms(since: began)) ms: \(opinion.effect), requested \(opinion.requested), on target \(opinion.onTarget)")
         let next = Safety.settle(opinion, verdict)
         switch next.risk {
@@ -840,6 +858,7 @@ import UIKit
         case .problem(let problem): failure.title = "AI: \(problem.kind)"; failure.cause = problem.message
         default: return
         }
+        record.trouble = [failure.title, failure.cause].filter { !$0.isEmpty }.joined(separator: " · ")
         failures = (failures + [failure]).suffix(Failure.most)
         try? FileManager.default.createDirectory(at: Self.failuresFile.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? JSONEncoder().encode(failures).write(to: Self.failuresFile, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
@@ -847,7 +866,14 @@ import UIKit
 
     private func ms(since: ContinuousClock.Instant) -> Int { Int((.now - since) / .milliseconds(1)) }
     /// Only fixed words and numbers, so nothing about what was on screen or typed.
-    private func mark(_ what: String, _ took: Int) { trace.add(what, took) }
+    private func mark(_ what: String, _ took: Int) {
+        trace.add(what, took)
+        if what != "safety check" { record.add(.time, what, took: took) }
+    }
+    private func logStep(_ command: Command, failed: String? = nil, since: ContinuousClock.Instant) {
+        story.add(command, failed: failed)
+        record.step(story.kept(command), failed: failed, took: ms(since: since))
+    }
     private func note(_ line: String) {
         #if DEBUG
         log(line)

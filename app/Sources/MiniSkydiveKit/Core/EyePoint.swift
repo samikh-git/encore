@@ -117,15 +117,6 @@ public struct LiveReader: Equatable, Codable, Sendable {
     private var x = Line([-1200, 900, 0, 0, 0, -30], unsure: [700, 700, 500, 500, 300, 60])
     private var y = Line([-500, -1000, 0, 0, 0, 20], unsure: [600, 600, 500, 500, 300, 60])
     public private(set) var looks = 0
-    /// Learned since you sat down.
-    private var lately = 0
-    /// It has seen how you sit now. Before that, "Do it" needs a key.
-    public var isSettled: Bool { isTrusted && lately >= 2 }
-    /// Where a look was read against where it really was, the latest last.
-    private var checks: [Bool] = []
-    private var known: Set<Int> = []
-    /// Right often enough to pick with.
-    public private(set) var isTrusted = false
 
     public init() {}
 
@@ -139,19 +130,11 @@ public struct LiveReader: Equatable, Codable, Sendable {
         x.loosen(0.05, shift: 5); y.loosen(0.05, shift: 5)  // people sink into their chair
         x.learn(rows.x, goal.x, sure: sureX)
         y.learn(rows.y, goal.y, sure: sureY)
-        looks += 1; lately += 1
-    }
-
-    /// Three right in a row, at the top and at the bottom, and it may pick. Two wrong of the last four, and it only watches again.
-    mutating func note(place: Int, right: Bool) {
-        checks = checks.suffix(3) + [right]
-        if right { known.insert(place) }
-        if !isTrusted, checks.count >= 3, checks.suffix(3).allSatisfy({ $0 }), known.isSuperset(of: [1, 2]) { isTrusted = true }
-        if isTrusted, checks.filter({ !$0 }).count >= 2 { (isTrusted, checks) = (false, []) }
+        looks += 1
     }
 
     /// Later, perhaps in another seat or light: your eyes are the same, the rest may be a little different.
-    public mutating func sitDownAgain() { lately = 0; x.loosen(0.15, shift: 25); y.loosen(0.15, shift: 25) }
+    public mutating func sitDownAgain() { x.loosen(0.15, shift: 25); y.loosen(0.15, shift: 25) }
 
     private func rows(_ s: EyeSample) -> (x: [Double], y: [Double])? {
         guard s.isOpen, let n = s.iris else { return nil }
@@ -348,7 +331,7 @@ public struct DotTest: Equatable, Sendable {
         guard t - since >= Self.dotS, rows.count >= Self.fewest else { return }
         looks.append(rows)
         said.append(rows.compactMap(live.point))
-        Self.teach(&live, rows, at: dots[now], on: PickZones(width: width, height: height))
+        live.learn(EyeSample.middle(rows), at: dots[now])
         rows = []
         since = t
         if now + 1 < dots.count { step = now + 1 < Self.teach ? .learn(now + 1) : .test(now + 1 - Self.teach); return }
@@ -373,15 +356,6 @@ public struct DotTest: Equatable, Sendable {
         step = shown == nil ? .failed("The camera couldn’t follow your eyes. Try again.") : .done
     }
 
-    private static func teach(_ live: inout LiveReader, _ rows: [EyeSample], at dot: ScreenPoint, on zones: PickZones) {
-        let said = rows.compactMap(live.point)
-        // A dot near the edge of a place says little about reading that place.
-        if let place = (1...3).first(where: { zones.isWellInside($0, dot) }), !said.isEmpty {
-            live.note(place: place, right: zones.place(at: ScreenPoint(x: median(said.map(\.x)), y: median(said.map(\.y)))) == place)
-        }
-        live.learn(EyeSample.middle(rows), at: dot)
-    }
-
     /// What is kept of a test. Numbers only.
     public struct Report: Codable, Sendable {
         public var width: Double, height: Double, dots: [ScreenPoint], samples: [Seen]
@@ -396,7 +370,7 @@ public struct DotTest: Equatable, Sendable {
             let all = report.samples.filter { $0.dot == i }
             guard let start = all.first?.t else { continue }
             let rows = all.filter { $0.t - start >= settleS }.map { EyeSample(iris: $0.iris, marks: $0.marks) }.filter { $0.isOpen && $0.marks != nil }
-            if rows.count >= fewest { teach(&live, rows, at: dot, on: PickZones(width: report.width, height: report.height)) }
+            if rows.count >= fewest { live.learn(EyeSample.middle(rows), at: dot) }
         }
     }
 
