@@ -49,7 +49,7 @@ targets:
         NSContactsUsageDescription: Encore uses the names of your contacts to understand who you mean when you talk. They stay on this iPhone, except names that sound like what you said.
         NSMicrophoneUsageDescription: Encore listens after you tap Talk, also in other apps, until you turn it off. Your iPhone turns the speech into text itself, and the sound isn't kept.
         NSSpeechRecognitionUsageDescription: Encore turns what you say into text on this iPhone.
-        UIBackgroundModes: [audio]
+        UIBackgroundModes: [audio, screen-capture]
     dependencies:
       - sdk: SystemConfiguration.framework
       - sdk: Security.framework

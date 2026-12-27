@@ -2,6 +2,7 @@ import SwiftUI
 import UIKit
 
 /// One request at a time. The screen is live video, and each step is checked and carried out while the model writes the next one.
+/// The owner can speak up at any moment: that ends what Encore is doing, not the task.
 @MainActor final class Assistant: ObservableObject {
     struct Question: Equatable {
         enum Kind { case approve, reply, paused }
@@ -33,13 +34,30 @@ import UIKit
     private var reason: String?
     private var pending: (id: Int, reply: CheckedContinuation<String?, Never>)?
     private var asked = 0
-    private var live: LiveScreen? { didSet { if watching != (live != nil) { watching = live != nil } } }
-    /// iOS gives the microphone only silence while Encore watches the screen.
-    @Published private(set) var watching = false
+    /// The screen as the owner shares it while they talk with Encore. It leaves the microphone alone.
+    let share = ScreenShare()
+    /// The developer picture, for typed requests only: iOS silences the microphone for as long as it runs.
+    private var own: LiveScreen?
+    private var live: (any LivePicture)? { share.pictures ?? own }
+    /// Ends the current round, when the owner says something new.
+    private var cut: (() -> Void)?
+    /// What the current round has done so far.
+    private var doing = Row(), did = 0
+    /// Encore opened itself to ask something, so the owner didn't.
+    private var fronting = false
+    /// When the app in front came there.
+    private var arrival: (process: Int32, at: ContinuousClock.Instant)?
+    private var last: (request: String, ending: String, at: ContinuousClock.Instant)?
+    private var trace = Trace()
+    /// The app opened while the owner was still speaking.
+    private var ahead: String?
+    /// The app before was private, so no older picture may pass for this one.
+    private var hidden = false
     /// The app the last picture showed.
     private var shown: Int32?
     /// What the owner added while Encore works.
     private var heard = [String]()
+    private var wish = Wish("")
     private var story = Story()
     private var failures = (try? JSONDecoder().decode([Failure].self, from: Data(contentsOf: failuresFile))) ?? []
     #if DEBUG
@@ -54,6 +72,10 @@ import UIKit
         NotificationCenter.default.addObserver(forName: UIApplication.protectedDataWillBecomeUnavailableNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.stop("Your iPhone locked, so Encore stopped.") }
         }
+        // The owner opened Encore in the middle: it pauses at once.
+        NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { if let self, self.busy, self.away, !self.fronting, self.phase == .working { self.cut?() } }
+        }
     }
 
     // MARK: Starting and stopping
@@ -61,7 +83,8 @@ import UIKit
     var busy: Bool { work != nil }
 
     /// False when it didn't start, so the words aren't lost.
-    @discardableResult func start(_ words: String, mind: Mind, spoken: Bool = false, hint: String = "") -> Bool {
+    /// `quietFor`: how long ago the owner said the last word.
+    @discardableResult func start(_ words: String, mind: Mind, spoken: Bool = false, hint: String = "", quietFor: Int? = nil) -> Bool {
         let goal = words.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !busy, !goal.isEmpty else { return false }
         request = goal
@@ -72,24 +95,33 @@ import UIKit
         reason = nil
         heard = []
         shown = nil
+        (arrival, fronting, ahead, hidden) = (nil, false, nil, true)
         story = Story(request: goal, spoken: spoken)
+        trace = Trace(spoken: spoken, model: (mind as? OpenRouter)?.model ?? "script")
+        if let quietFor { trace.add("speech ended", quietFor) }
+        // "and write to Anna", said right after "open Gmail", belongs to it.
+        // Only the assistant gets this. For the safety check, what was asked before is no permission.
+        var context = ""
+        if let last, .now - last.at < .seconds(30) {
+            context = "\nJust before this, the owner asked: \(last.request.prefix(200)). That ended: \(last.ending.prefix(80)). If the new words go on from there, take both together."
+        }
         let island = voice?.island ?? Island()
         self.island = island
         // iOS grants more time only to an app in front. Started by voice from another app, listening keeps Encore running.
-        hold = away ? nil : TaskHold(title: "Working on your request") { [weak self] in self?.stop() }
+        // With the microphone or the shared screen on, iOS lets Encore run on anyway, and its panel would only be in the way.
+        // Opening an app is over before iOS would pause Encore.
+        switch Direct.read(goal) { case .home, .open(_, then: nil): break; default: keepRunning() }
         work = Task {
             var ending: Ending
-            do { ending = try await run(hint.isEmpty ? goal : goal + "\n" + hint, mind) } catch is CancellationError { ending = .stopped(reason) }
+            do { ending = try await run(goal, hint, context, mind) } catch is CancellationError { ending = .stopped(reason) }
             catch let problem as MindProblem { ending = .problem(problem) }
             catch { ending = .fault(FlightFault.from(error)) }
             if Task.isCancelled { ending = .stopped(reason) }
-            live = nil
-            if let driver = link.ready {
-                await driver.rest()   // First of all: until then Encore can't hear the owner.
-                await hearAgain(driver, stay: ending.hasToBeRead && voice?.speaks != true)
-            }
             phase = .over(ending)
+            mark("over", 0)
             note("over \(ending)")
+            share.pictures?.watched = false
+            if own != nil { own = nil; if let driver = link.ready { Task { await driver.rest() } } }
             let talking = voice?.listening == true
             voice?.say(ending)
             // What was opened stays open. Anything the owner has to read brings Encore back, unless they hear it.
@@ -106,12 +138,20 @@ import UIKit
             story.end(ending.record)
             keepFailure(ending)
             learner.keep(story, mind)
+            trace.save()
+            last = (([goal] + wish.later).joined(separator: ". Then: "), ending.record, .now)
             hold?.end()
             hold = nil
             self.island = nil
             work = nil
+            // Said while the last task was ending.
+            if !heard.isEmpty, !ending.isStopped { let words = heard.joined(separator: "\n"); heard = []; start(words, mind: mind, spoken: spoken) }
         }
         return true
+    }
+    private func keepRunning() {
+        guard hold == nil, !away, voice?.active != true, share.state != .on, UIApplication.shared.applicationState == .active else { return }
+        hold = TaskHold(title: "Working on your request") { [weak self] in self?.stop() }
     }
     func stop(_ why: String? = nil) {
         guard busy else { return }
@@ -122,12 +162,38 @@ import UIKit
     }
     func reset() { if !busy { phase = .idle } }
 
-    /// The owner adds or corrects something while Encore works.
+    /// The owner adds or corrects something while Encore works. Whatever Encore is doing ends at once: waiting, thinking, a step it is
+    /// checking, or a message it is about to send. A question about the old wish counts as answered with no.
     func add(_ words: String, hint: String = "") {
         if case .asking(let question) = phase, question.kind == .reply { return reply(words, to: question.id) }
         guard busy else { return }
         heard.append(hint.isEmpty ? words : words + "\n" + hint)
         steps.append("You: \(words)")
+        mark("owner spoke up", 0)
+        if case .asking(let question) = phase, question.kind == .paused { return reply("yes", to: question.id) }
+        cut?()
+        reply(nil)
+    }
+    /// "Open Gmail and…": the app can already open while the owner goes on speaking. Only that, since it harms nothing.
+    func getAhead(_ said: String) {
+        guard !busy, ahead == nil, case .open(let names, then: .some) = Direct.read(said), let driver = link.ready else { return }
+        ahead = names.first
+        Task {
+            guard let app = await resolve(names, driver)?.app, !busy else { return }
+            _ = await driver.activate(app)
+        }
+    }
+    func forgetAhead() { ahead = nil }
+    /// Whether this iPhone has an app of that name.
+    func has(_ names: [String]) async -> Bool {
+        guard let driver = try? await link.driver() else { return false }
+        return await resolve(names, driver) != nil
+    }
+    private func resolve(_ names: [String], _ driver: FlightDriver) async -> (name: String, app: String)? {
+        for name in names {
+            if let app = await driver.app(named: name), !Safety.isPrivate(app), app != Bundle.main.bundleIdentifier { return (name, app) }
+        }
+        return nil
     }
 
     // MARK: Asking the owner
@@ -146,8 +212,8 @@ import UIKit
         let limit = Task { try await Task.sleep(for: .seconds(seconds)); reply(nil, to: question.id) }
         let answer = await withCheckedContinuation { pending = (question.id, $0) }
         limit.cancel()
-        try Task.checkCancellation()
         phase = .working
+        try Task.checkCancellation()
         return answer
     }
     private func approve(_ verdict: Verdict, _ driver: FlightDriver) async throws -> Bool {
@@ -176,53 +242,76 @@ import UIKit
     }
     private func front(_ driver: FlightDriver) async {
         uncovered = false
+        fronting = true
         if let me = Bundle.main.bundleIdentifier { _ = await driver.activate(me) }
     }
 
     // MARK: The loop
 
-    private func run(_ request: String, _ mind: Mind) async throws -> Ending {
-        var goal = request
-        var turns = [Turn(role: .system, text: Prompts.agent + learner.notes.forPrompt(goal)),
-                     Turn(role: .user, text: "REQUEST: \(goal)\n\nEncore itself is in front, so there is no screenshot yet. Start with open_app or home, unless you can answer straight away.")]
+    private func run(_ request: String, _ hint: String, _ context: String, _ mind: Mind) async throws -> Ending {
+        wish = Wish(hint.isEmpty ? request : request + "\n" + hint)
+        var turns = [Turn(role: .system, text: Prompts.agent + learner.notes.forPrompt(request)),
+                     Turn(role: .user, text: "REQUEST: \(wish.first)\(context)\n\nEncore itself is in front, so there is no screenshot yet. Start with open_app or home, unless you can answer straight away.")]
+        let plainly = Direct.read(request)
         // The model starts thinking while Encore connects.
-        var early = away ? nil : mind.answer(turns)
+        var early = away || plainly != nil ? nil : mind.answer(turns)
+        let began = ContinuousClock.now
         let driver = try await link.driver()
         try Task.checkCancellation()
-        #if DEBUG
-        if ProcessInfo.processInfo.environment["ENCORE_STILL"] == nil { live = await picture(driver) }
-        #else
-        live = await picture(driver)
-        #endif
-        note("connected, heat \(ProcessInfo.processInfo.thermalState.rawValue) of 3, saving power \(ProcessInfo.processInfo.isLowPowerModeEnabled)")
-        #if DEBUG
-        let ticker = Task { [weak self] in
-            var old = live?.counts
-            while !Task.isCancelled, let now = self?.live?.counts, let late = self?.live?.late {
-                if let old { self?.note("      .. \(now.units - old.units) in, \((now.bytes - old.bytes) / 1024) KB, \(Int(late / .milliseconds(1))) late, decode \(Int((now.decode - old.decode) * 1000)), look \(Int((now.look - old.look) * 1000)), \(self?.live?.problem ?? "")") }
-                old = now
-                try? await Task.sleep(for: .milliseconds(400))
+        share.pictures?.watched = true
+        mark("connected", ms(since: began))
+        note("connected, heat \(ProcessInfo.processInfo.thermalState.rawValue) of 3, saving power \(ProcessInfo.processInfo.isLowPowerModeEnabled), shared \(share.state == .on)")
+        var look: Look?, last = [String](), same = 0, lost = 0, anew = false
+        // Opening an app is over before a picture would come.
+        switch plainly { case .home, .open(_, then: nil): break; default: await picture(driver) }
+        if let plainly {
+            switch try await round({ try await self.plainly(plainly, driver) }) {
+            case .some(.some(let done)) where !done.isEmpty && heard.isEmpty: return .done(done)
+            case .some(.some): turns[1].text = "REQUEST: \(wish.first)\(context)\n\nEncore has already opened the app."
+            case .some(.none): keepRunning(); early = away ? nil : mind.answer(turns)   // No app has that name, so it isn't that plain.
+            case .none: anew = true
             }
         }
-        defer { ticker.cancel() }
-        #endif
-        var look: Look?, last = [String](), same = 0, lost = 0
-        if away {
-            let first = try await see(driver)
-            look = first
-            turns[1] = await turn("REQUEST: \(goal)", first)
+        await picture(driver)
+        if away, !anew {
+            if turns[1].text.contains("no screenshot yet") { turns[1].text = "REQUEST: \(wish.first)\(context)" }
+            if let first = try await round({ try await self.after(nil, driver) }) { look = first; turns[1] = await turn(turns[1].text, first) } else { anew = true }
         }
         for number in 1...Self.steps {
-            if !heard.isEmpty {
-                let words = heard.joined(separator: "\n")
-                heard = []
-                goal += "\nLater the owner added: " + words
-                story.lines.append("USER: \(words.prefix { $0 != "\n" })")
-                turns.append(Turn(role: .user, text: "The owner says now: \(words)\nThis adds to the request or corrects it. If it clearly has nothing to do with it, such as people talking nearby, go on as before."))
+            // The owner spoke up, or opened Encore. What was under way has ended, so everything starts from what is on screen now.
+            if anew || !heard.isEmpty {
+                let before = look
+                if away {
+                    guard let fresh = try await round({ try await self.after(before, driver) }) else { anew = true; continue }
+                    look = fresh
+                }
+                anew = false
+                var words = "You were interrupted. Look again before you go on."
+                if !heard.isEmpty {
+                    let said = heard.joined(separator: "\n")
+                    heard = []
+                    wish.add(said)
+                    story.lines.append("USER: \(said.prefix { $0 != "\n" })")
+                    words = Wish.changed(said)
+                }
+                forget(&turns)
+                if away, let look { turns.append(await turn(words, look)) } else { turns.append(Turn(role: .user, text: words)) }
+                early = nil
             }
-            let row = try await carryOut(early ?? mind.answer(turns), number, look, goal, mind, driver)
+            doing = Row()
+            did = 0
+            let stream = early, now = look, talk = turns
             early = nil
-            if let ending = row.ending { return ending }
+            guard let row = try await round({ try await self.carryOut(stream ?? mind.answer(talk), number, now, self.wish.forCheck, mind, driver) }) else {
+                anew = true
+                mark("interrupted", 0)
+                if !doing.lines.isEmpty {
+                    turns.append(Turn(role: .assistant, text: doing.lines.joined(separator: "\n")))
+                    turns.append(Turn(role: .user, text: "You were interrupted. \(did) of these steps were done\(doing.lines.count > did ? ", and the last one may or may not have been" : "")."))
+                }
+                continue
+            }
+            if let ending = row.ending, heard.isEmpty { return ending }
             if row.lines.isEmpty {
                 if !heard.isEmpty { continue }
                 lost += 1
@@ -232,6 +321,7 @@ import UIKit
             }
             lost = 0
             turns.append(Turn(role: .assistant, text: row.lines.joined(separator: "\n")))
+            if !heard.isEmpty { continue }
             same = row.lines == last ? same + 1 : 1
             last = row.lines
             if same > 12 { return .stuck("Encore kept repeating the same step, so it stopped.") }
@@ -239,18 +329,61 @@ import UIKit
                 turns.append(Turn(role: .user, text: row.result))
                 continue
             }
-            try await comeBack(look, driver)
-            try await uncover(driver)
-            let next = try await see(driver)
+            guard let next = try await round({ try await self.after(now, driver) }) else {
+                turns.append(Turn(role: .user, text: row.result))
+                anew = true
+                continue
+            }
             look = next
             var result = row.result
             if row.lines.count > 1, same > 1 {
                 result += "\nYou have now given exactly these steps \(same) times. If the result is still wrong, at least one position is wrong: find which one, and look for its target elsewhere in the screenshot."
             }
-            for i in turns.indices.dropLast(3) { turns[i].picture = nil; turns[i].words = "" }   // The model gets the last two pictures.
+            forget(&turns)
             turns.append(await turn(result, next))
         }
         return .stuck("This took more than \(Self.steps) steps, so Encore stopped.")
+    }
+    /// The model gets the last two pictures.
+    private func forget(_ turns: inout [Turn]) { for i in turns.indices.dropLast(3) { turns[i].picture = nil; turns[i].words = "" } }
+    /// Part of a task that the owner can end by speaking up. Nil when they did. Stop still ends everything.
+    private func round<T>(_ body: @escaping @MainActor () async throws -> T) async throws -> T? {
+        let part = Task { try await body() }
+        cut = { part.cancel() }
+        defer { cut = nil }
+        do { return try await withTaskCancellationHandler { try await part.value } onCancel: { part.cancel() } }
+        catch { try Task.checkCancellation(); if part.isCancelled || error is CancellationError { return nil }; throw error }
+    }
+    /// What is on screen once a step is done.
+    private func after(_ look: Look?, _ driver: FlightDriver) async throws -> Look {
+        try await comeBack(look, driver)
+        try await uncover(driver)
+        return try await see(driver)
+    }
+    /// Opens an app or goes home without asking the AI. What it returns ends the task, unless it is empty. Nil when no app has that name.
+    private func plainly(_ wanted: Direct, _ driver: FlightDriver) async throws -> String? {
+        let began = ContinuousClock.now
+        var command = Command.home, rest: String?
+        if case .open(let names, let then) = wanted {
+            guard let found = await resolve(names, driver) else { return nil }
+            (command, rest) = (.openApp(found.name), then)
+        }
+        try Task.checkCancellation()
+        tell(command, 1)
+        guard case .did = try await carry(command, nil, "", NoMind(), driver) else { return nil }
+        story.add(command)
+        mark("plain " + command.kind, ms(since: began))
+        note("   plain \(command.record) \(ms(since: began)) ms")
+        guard rest == nil else { return "" }
+        if case .openApp(let name) = command { return "Opened \(name)." }
+        return "Home."
+    }
+    /// For steps that need no check.
+    private struct NoMind: Mind {
+        func answer(_ turns: [Turn]) -> AsyncThrowingStream<String, Error> { AsyncThrowingStream { $0.finish() } }
+        func review(_ system: String, _ user: String) async throws -> String { "" }
+        func quick(_ system: String, _ user: String) async throws -> String { "" }
+        func judge(_ facts: String, picture: Data?) async throws -> String { "" }
     }
     private func turn(_ words: String, _ look: Look) async -> Turn {
         Turn(role: .user, text: words + "\n" + (look.jpeg == nil
@@ -265,15 +398,17 @@ import UIKit
     /// One answer: each line is checked and carried out as soon as the model has written it, while the rest is still coming.
     private func carryOut(_ answer: AsyncThrowingStream<String, Error>, _ number: Int, _ model: Look?, _ goal: String, _ mind: Mind, _ driver: FlightDriver) async throws -> Row {
         let began = ContinuousClock.now
-        var row = Row(), now = model, did = 0, acted = ContinuousClock.now, before: Command?
+        var row = Row() { didSet { doing = row } }
+        var now = model, acted = ContinuousClock.now, before: Command?, seen = false, timed = false
         func ended(_ why: String) { row.result = did == 0 ? why : "The first \(did) of your steps were done. Then: \(why) Nothing after that was done." }
         do {
             for try await line in answer {
                 try Task.checkCancellation()
-                guard heard.isEmpty else { ended("The owner said something."); break }
+                if !timed { timed = true; mark("AI first line", ms(since: began)) }
                 guard let command = Command.read(line) else { continue }
                 note("\(number) \(ms(since: began)) ms: \(line.prefix(200))")
-                if command.closes, did > 0 { ended("Look at the result first."); break }
+                // iOS confirmed that the app opened. Everything else has to be seen first.
+                if command.closes, seen { ended("Look at the result first."); break }
                 row.lines.append(String(line.prefix(600)))
                 switch command {
                 case .done(let words): row.ending = .done(words); return row
@@ -302,16 +437,18 @@ import UIKit
                 switch carried {
                 case .over(let ending): row.ending = ending; return row
                 case .told(let words):
+                    seen = true
                     note("   \(words)")
                     story.add(command, failed: words)
                     ended(words)
-                case .did(let words, let seen):
+                case .did(let words, let new):
+                    if !command.confirmed { seen = true }
                     note("   \(words)")
                     story.add(command)
                     did += 1
                     acted = .now
                     before = command
-                    if case .openApp = command { now = nil } else if case .home = command { now = nil } else if let seen { now = seen }
+                    if case .openApp = command { now = nil } else if case .home = command { now = nil } else if let new { now = new }
                     row.result = did == 1 ? words : "All \(did) steps were done. Check the result."
                     continue
                 }
@@ -320,65 +457,41 @@ import UIKit
         } catch let problem as MindProblem where did > 0 {   // What was done stays done. The next answer goes on from there.
             note("   \(problem.message)")
         }
+        try Task.checkCancellation()
         story.replies += 1
         if let before { try await settle(before, since: acted) }
         return row
     }
-    /// The picture has silenced the microphone. It stays so until the microphone starts again, which iOS allows only in front.
-    private var hushed = false
-    private func hearAgain(_ driver: FlightDriver, stay: Bool) async {
-        guard hushed, let voice, voice.active else { hushed = false; return }
-        hushed = false
-        var before: Int32?
-        if UIApplication.shared.applicationState != .active {
-            before = await driver.front()
-            await front(driver)
-            let began = ContinuousClock.now
-            while UIApplication.shared.applicationState != .active, .now - began < .seconds(2) { try? await Task.sleep(for: .milliseconds(20)) }
-        }
-        voice.stepAside()
-        voice.comeBack()
-        if !stay, let before, before != ProcessInfo.processInfo.processIdentifier { _ = await driver.bringBack(before) }
-    }
-    /// The live picture. iOS refuses it while the microphone hears something, but lets a silenced microphone run on beside it. So the
-    /// picture comes first and the microphone second, and both while Encore is in front: from another app no microphone can be started.
-    /// There a talking owner stays heard, and Encore looks at single pictures.
-    private func picture(_ driver: FlightDriver) async -> LiveScreen? {
-        guard let voice, voice.active else { return await driver.watch() }
-        guard UIApplication.shared.applicationState == .active else { return nil }
-        voice.stepAside()
-        let live = await driver.watch(), began = ContinuousClock.now
-        while live?.frame == nil, .now - began < .seconds(3), !Task.isCancelled { try? await Task.sleep(for: .milliseconds(30)) }
-        voice.comeBack()
-        hushed = true
-        note("picture before microphone: \(live?.frame != nil) after \(ms(since: began)) ms")
-        guard live?.frame != nil else { await driver.rest(); return nil }
-        return live
+    /// The developer picture, only when nobody is talking with Encore and the screen isn't shared. Beside a microphone it would make
+    /// Encore deaf, so then it looks at single pictures instead.
+    private func picture(_ driver: FlightDriver) async {
+        guard share.pictures == nil, own == nil, voice?.active != true else { return }
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["ENCORE_STILL"] != nil { return }
+        #endif
+        own = await driver.watch()
     }
     private func question(_ words: String, _ look: Look?, _ row: Row, _ driver: FlightDriver) async throws -> Row {
         var row = row
-        // Someone who talks with Encore has to be heard now, so it looks away until the answer has come.
-        let looked = live != nil && voice?.active == true
-        if looked { live = nil; await driver.rest(); await hearAgain(driver, stay: true) }
         if voice?.speaks == true { voice?.say(words) } else if away, UIApplication.shared.applicationState != .active { await front(driver) }
-        let reply = try await ask(.reply, words, within: 180)
-        if looked, reply != nil { live = await picture(driver) }
-        guard let answer = reply else { row.ending = .stopped("No answer came, so Encore stopped."); return row }
+        guard let answer = try await ask(.reply, words, within: 180) else { row.ending = .stopped("No answer came, so Encore stopped."); return row }
         row.result = "The owner answered: \(answer)"
         story.lines.append("USER: \(answer)")
-        if let look, away, UIApplication.shared.applicationState == .active { _ = await driver.bringBack(look.process) }
+        if let look, away, UIApplication.shared.applicationState == .active { _ = await driver.bringBack(look.process); fronting = false }
         return row
     }
 
     /// Waits until the screen has done what a step made it do. With the live picture that is seen, not guessed.
     private func settle(_ command: Command, since: ContinuousClock.Instant) async throws {
-        let (least, reacts) = command.settles
+        let (least, reacts, most) = command.settles
         guard reacts > 0 else { return }
-        while ms(since: since) < 2500 {
+        let began = ContinuousClock.now
+        defer { mark("settle " + command.kind, ms(since: began)) }
+        while ms(since: since) < most {
             try Task.checkCancellation()
             guard let live, live.frame != nil else { return try await Task.sleep(for: .milliseconds(max(0, 650 - ms(since: since)))) }
             let moved = live.lastMove
-            if live.late < Self.fresh, ms(since: since) >= least, moved > since ? ms(since: moved) >= Self.quiet : ms(since: since) >= reacts {
+            if live.current, ms(since: since) >= least, moved > since ? ms(since: moved) >= Self.quiet : ms(since: since) >= reacts {
                 note("   settled \(ms(since: since)) ms, \(moved > since ? "moved" : "no move")")
                 return
             }
@@ -408,7 +521,8 @@ import UIKit
         guard UIApplication.shared.applicationState == .active else { return }
         try await Task.sleep(for: .milliseconds(500))
         guard UIApplication.shared.applicationState == .active else { return }
-        guard try await ask(.paused, "Paused because you opened Encore.", within: 600) != nil else { throw CancellationError() }
+        if !fronting, try await ask(.paused, "Paused because you opened Encore.", within: 600) == nil { work?.cancel(); throw CancellationError() }
+        fronting = false
         uncovered = false
         shown = nil
         if let look { _ = await driver.bringBack(look.process) } else { _ = await driver.send(.home, in: ProcessInfo.processInfo.processIdentifier) }
@@ -429,6 +543,7 @@ import UIKit
     /// A picture that surely shows the app it is said to show: the same one in front before and after.
     private func see(_ driver: FlightDriver, reading: Bool = true) async throws -> Look {
         let start = ContinuousClock.now
+        defer { if reading { mark(live == nil ? "look, screenshot" : "look", ms(since: start)) } }
         while ms(since: start) < 5000 {
             try Task.checkCancellation()
             let began = ContinuousClock.now
@@ -440,10 +555,12 @@ import UIKit
             }
             guard let app = await link.app(process, driver), !Safety.isPrivate(app) else {
                 shown = process
+                hidden = true
                 return Look(process: process, app: nil)
             }
-            let frame = process == shown ? try await newest() : try await arrived()
+            let frame = process == shown ? try await newest() : try await arrived(process)
             shown = process
+            hidden = false
             let png = frame == nil ? await driver.screenshot() : nil
             guard frame != nil || png != nil else { continue }
             guard await driver.front() == process else { shown = nil; continue }
@@ -461,26 +578,36 @@ import UIKit
         }
         throw FlightFault.screen
     }
-    private static let fresh = Duration.milliseconds(150)
     /// The picture of right now. Nil when the video doesn't keep up.
     private func newest() async throws -> LiveScreen.Frame? {
         let began = ContinuousClock.now
         while let live, let frame = live.frame, ms(since: began) < 700 {
-            if live.late < Self.fresh { return frame }
+            if live.current { return frame }
             try await Task.sleep(for: .milliseconds(15))
         }
         return nil
     }
     /// Another app has come to the front. The video runs a moment behind, so its picture may still be the app before, which
     /// could be a private one. Nil when no surely newer picture comes: then iOS is asked for one.
-    private func arrived() async throws -> LiveScreen.Frame? {
+    private func arrived(_ process: Int32) async throws -> LiveScreen.Frame? {
         guard let live, let old = live.frame else { return nil }
-        let noticed = ContinuousClock.now
+        let noticed = arrival?.process == process ? arrival!.at : ContinuousClock.now
+        if live.steady {
+            // A shared screen sends a picture only when something changes, so the newest one is the screen. But after Encore opened an app,
+            // or after a private one, only a picture made since then will do.
+            let mustBeNew = hidden || arrival?.process == process
+            while ms(since: noticed) < 900 {
+                if ms(since: noticed) >= 250, ms(since: live.lastMove) >= Self.quiet, live.current, !mustBeNew || live.frame.map({ $0.at >= noticed }) == true { break }
+                try await Task.sleep(for: .milliseconds(15))
+            }
+            guard let frame = live.frame, live.current, !mustBeNew || frame.at >= noticed else { return nil }
+            return frame
+        }
         while ms(since: noticed) < 1500 {
             try await Task.sleep(for: .milliseconds(20))
             guard let frame = live.frame else { return nil }
             // Made by iOS after the app came to the front, however late it was read.
-            if frame.number > old.number, frame.at >= noticed + .milliseconds(200), live.late < Self.fresh, ms(since: live.lastMove) >= Self.quiet { return frame }
+            if frame.number > old.number, frame.at >= noticed + .milliseconds(200), live.late < LiveScreen.fresh, ms(since: live.lastMove) >= Self.quiet { return frame }
         }
         return nil
     }
@@ -500,7 +627,7 @@ import UIKit
             away = true
             for _ in 0..<35 {
                 try Task.checkCancellation()
-                if await driver.front() == process { return .did("Opened.", nil) }
+                if await driver.front() == process { arrival = (process, .now); return .did("Opened.", nil) }
                 try await Task.sleep(for: .milliseconds(60))
             }
             return .told("It was opened but isn't in front yet.")
@@ -514,7 +641,8 @@ import UIKit
             let began = ContinuousClock.now
             while ms(since: began) < time {
                 try await Task.sleep(for: .milliseconds(30))
-                if let live, live.frame != nil, live.lastMove > began, ms(since: live.lastMove) >= 400 { break }
+                // Also when the change came before the wait began, right after the step.
+                if let live, live.frame != nil, ms(since: began) >= 500, live.lastMove > began - .milliseconds(1200), ms(since: live.lastMove) >= 400 { break }
             }
             return .did("Waited.", nil)
         case .find(let said):
@@ -584,6 +712,7 @@ import UIKit
         case .tap: inputs = [.tap(at!)]
         case .hold: inputs = [.hold(at!)]
         case .swipe: inputs = [.swipe(at!, to!, milliseconds: 350)]
+        case .back: inputs = [.swipe(CGPoint(x: 0.006, y: 0.5), CGPoint(x: 0.7, y: 0.5), milliseconds: 180)]
         case .scroll(let down): inputs = [.swipe(CGPoint(x: 0.5, y: down ? 0.7 : 0.35), CGPoint(x: 0.5, y: down ? 0.35 : 0.7), milliseconds: 400)]
         case .type(let text) where FlightDriver.Input.typeable(text):
             // In short pieces, so Stop and a switch to another app end it early.
@@ -593,6 +722,8 @@ import UIKit
         case .press(.delete, let times): inputs = [.type(String(repeating: "\u{8}", count: times))]
         default: break
         }
+        let began = ContinuousClock.now
+        defer { mark("touch " + command.kind, ms(since: began)) }
         for input in inputs {
             try Task.checkCancellation()
             switch await driver.send(input, in: look.process) {
@@ -622,6 +753,7 @@ import UIKit
         catch is CancellationError { throw CancellationError() }
         catch { opinion = Opinion() }   // No second opinion: the owner decides.
         try Task.checkCancellation()
+        mark("safety check", ms(since: began))
         note("   check \(ms(since: began)) ms: \(opinion.effect), requested \(opinion.requested), on target \(opinion.onTarget)")
         let next = Safety.settle(opinion, verdict)
         switch next.risk {
@@ -632,6 +764,10 @@ import UIKit
             await island?.show(words)
             guard try await reveal(plain(String(words.prefix(18))), driver) else { return try await owner(next) }
             try await Task.sleep(for: .seconds(3))
+            // Nothing is sent while the owner is saying something: it may be "don't".
+            let since = ContinuousClock.now
+            while voice?.ownerTalks == true, ms(since: since) < 8000 { try await Task.sleep(for: .milliseconds(50)) }
+            guard voice?.ownerTalks != true else { return try await owner(next) }
             return .allow
         default: return next
         }
@@ -641,6 +777,7 @@ import UIKit
     private func unchanged(_ before: Look, _ at: CGPoint?, _ driver: FlightDriver) async throws -> Bool {
         if await driver.front() != before.process {
             _ = await driver.bringBack(before.process)
+            fronting = false
             try await Task.sleep(for: .milliseconds(700))
         }
         try await uncover(driver)
@@ -671,6 +808,8 @@ import UIKit
     }
 
     private func ms(since: ContinuousClock.Instant) -> Int { Int((.now - since) / .milliseconds(1)) }
+    /// Only fixed words and numbers, so nothing about what was on screen or typed.
+    private func mark(_ what: String, _ took: Int) { trace.add(what, took) }
     private func note(_ line: String) {
         #if DEBUG
         log(line)
@@ -692,10 +831,13 @@ extension Command {
         case .press(.enter, _): "Pressing Return"
         case .press(.delete, _): "Deleting text"
         case .home: "Going home"
+        case .back: "Going back"
         case .wait: "Waiting"
         case .ask, .answer, .done, .stuck: "Finishing"
         }
     }
+    /// For the timings, without what it was about.
+    var kind: String { String(record.prefix { $0 != " " }) }
     /// Where it starts, in pixels, and the words the model gave with it.
     var start: CGPoint? { switch self { case .tap(let p, _), .hold(let p, _), .swipe(let p, _): p; default: nil } }
     var said: String { switch self { case .tap(_, let said), .hold(_, let said), .find(let said): said; default: "" } }
@@ -704,6 +846,7 @@ extension Command {
 }
 
 extension Assistant.Ending {
+    var isStopped: Bool { if case .stopped = self { true } else { false } }
     var hasToBeRead: Bool { switch self { case .done, .stopped: false; default: true } }
     /// For the owner's ear.
     var said: String? {

@@ -32,6 +32,26 @@ struct Story: Codable, Equatable {
     }
 }
 
+/// How long each part of a task took. Only fixed words and numbers, never what was asked, typed or on screen.
+struct Trace: Codable, Equatable {
+    struct Mark: Codable, Equatable { let at: Int, what: String, took: Int }
+    var began = Date.now
+    var spoken = false
+    var model = ""
+    private(set) var marks = [Mark]()
+    static let most = 60
+    /// `took` in milliseconds, ending now.
+    mutating func add(_ what: String, _ took: Int) {
+        if marks.count < 400 { marks.append(Mark(at: Int(Date.now.timeIntervalSince(began) * 1000), what: what, took: took)) }
+    }
+    static let file = URL.applicationSupportDirectory.appending(path: "Encore/timings.json")
+    func save(to file: URL = Trace.file) {
+        let old = (try? JSONDecoder().decode([Trace].self, from: Data(contentsOf: file))) ?? []
+        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? JSONEncoder().encode(Array((old + [self]).suffix(Self.most))).write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    }
+}
+
 /// A task that failed for a technical reason. Kept on this iPhone even when learning is off, so it never says what was asked or answered.
 struct Failure: Codable, Equatable {
     var at = Date.now

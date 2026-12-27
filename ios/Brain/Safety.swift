@@ -138,7 +138,7 @@ enum Safety {
     /// `at` and `to` are fractions of the screen, for the steps that touch it.
     static func assess(_ command: Command, scene: Surface, at: CGPoint? = nil, to: CGPoint? = nil) -> Verdict {
         switch command {
-        case .openApp, .home, .wait, .ask, .answer, .done, .stuck, .scroll: return .allow
+        case .openApp, .home, .back, .wait, .ask, .answer, .done, .stuck, .scroll: return .allow
         case .find: return Verdict(risk: .block, reason: "words that weren't found")   // Becomes a tap once they are found.
         case .tap where scene.app == "com.apple.calculator": return .allow   // Nothing in it can be sent, bought or lost.
         case .tap(_, let said), .hold(_, let said):
@@ -148,12 +148,13 @@ enum Safety {
             let worst = [seen, said].compactMap { $0 }.filter { !$0.isEmpty }.map { control($0, how: how) }
                 .max { $0.risk < $1.risk } ?? .allow
             if worst.risk > .review { return worst }
-            if seen == nil, scene.app != Surface.home {
+            if seen == nil, scene.app != Surface.home, !(calm(scene) && names(said)) {
                 return Verdict(risk: .review, reason: said.isEmpty ? "\(how) something without a name" : "\(how) what looks like “\(said.prefix(80))”")
             }
             return worst
         case .swipe:
             // Sideways can delete a message or confirm a slider. Up and down only moves the page.
+            if scene.app == Surface.home { return .allow }   // Its pages.
             guard let at, let to, abs(at.x - to.x) < abs(at.y - to.y) else { return Verdict(risk: .review, reason: "swipe sideways") }
             return .allow
         case .type(let text), .paste(let text):
@@ -164,9 +165,21 @@ enum Safety {
         }
     }
     private static func enter(_ scene: Surface, _ what: String) -> Verdict {
-        messaging.found(in: scene.app.lowercased()) ? Verdict(risk: .send, reason: "\(what), which may send it")
-                                                    : Verdict(risk: .review, reason: what)
+        if messaging.found(in: scene.app.lowercased()) { return Verdict(risk: .send, reason: "\(what), which may send it") }
+        return calm(scene) ? .allow : Verdict(risk: .review, reason: what)
     }
+    /// A screen where a mistaken tap costs a moment, not money, a message or data: no app for messages, and nothing on it about paying,
+    /// sending, deleting for good, protection or passwords. An unreadable or empty one never counts.
+    static func calm(_ scene: Surface) -> Bool {
+        guard let words = scene.words, words.count >= 3, !messaging.found(in: scene.app.lowercased()), !scene.asksForSecret else { return false }
+        return !words.contains { word in
+            let text = plain(word.text)
+            return [Words.pay, Words.forGood, Words.security, Words.send].contains { $0.found(in: text) } || risky.found(in: text)
+        }
+    }
+    private static let risky = Pattern(#"(?<!\w)(?:delete|remove|trash|discard|erase|checkout|check out|cart|subscribe|transfer|reply|call|sign out|log out|uninstall|unsubscribe|total|loschen|entfernen|supprimer|eliminar|borrar|warenkorb|panier)(?!\w)"#)
+    /// The model said what the icon is, in letters.
+    private static func names(_ said: String) -> Bool { said.filter(\.isLetter).count >= 3 && control(said, how: "tap") == .allow }
 
     /// What an opinion means for the step: allow, send (announce, then go), ask or deny.
     static func settle(_ opinion: Opinion, _ verdict: Verdict) -> Verdict {

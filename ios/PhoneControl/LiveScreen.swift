@@ -180,7 +180,7 @@ final class LiveScreen: @unchecked Sendable {
 
     /// The brightness of a few thousand squares, with Apple's own scaler. It has to stay cheap: behind another app Encore gets
     /// little time, and a reader that falls behind shows the past.
-    private static func shrink(_ picture: CVPixelBuffer) -> [UInt8] {
+    static func shrink(_ picture: CVPixelBuffer) -> [UInt8] {
         CVPixelBufferLockBaseAddress(picture, .readOnly)
         defer { CVPixelBufferUnlockBaseAddress(picture, .readOnly) }
         let grid = ScreenChange.grid

@@ -14,9 +14,13 @@ writes while the next one is still coming. It runs on the phone alone, with your
   anything else you say during a task is added to it, as a correction or addition.
 - **Names:** in Settings › Names, type names that speech should get right, and optionally turn on Use contacts.
   Your contacts stay on the phone. Only names that sound like something you said go to the AI.
-- **Talking during a task:** iOS allows the microphone or the live picture, not both. Encore can't hear you while it works, so use the
-  Stop button. It listens again at a question and at the end, for which it comes to the front for a moment. A task you start by voice
-  from another app keeps the microphone and looks at single pictures, which is slower.
+- **Talking during a task:** Talk asks once to share the screen through Apple's own panel (`App/ScreenShare.swift`). That picture leaves
+  the microphone on, so you can say "stop" or "no, the other one" at any moment. The faster developer picture silences the microphone, so
+  only typed requests use it. With Talk on but nothing shared, Encore looks at single screenshots, which is slower. Sharing ends when the
+  iPhone locks.
+- **Changing your mind:** new words end the current round, not the task, and also a message that is about to be sent. An earlier OK no longer
+  counts. The newest wish goes first in the safety check (`Brain/Wish.swift`).
+- **Without the AI:** "open Gmail" and "go home" (`Direct` in `Brain/Wish.swift`).
 - **Talk back:** off unless you turn it on in Settings › Talk back. It reads only questions, answers and
   problems, shortened, and says when a task is done if you turn that on too. It speaks only while you are talking with
   Encore. Choose a voice on the iPhone, or any speech model at OpenRouter with its voice, speed and style.
@@ -38,7 +42,8 @@ This goes to OpenRouter and the company behind the model, using your key:
 
 - pictures of the screen while Encore works, and the words the phone read in them
 - what you ask, what you add or answer, and your memory notes
-- with voice on, the text of what the microphone hears between tasks, including talk that wasn't meant for Encore.
+- with voice on, the text of what the microphone hears, also during tasks, including talk that wasn't meant for Encore. Whether it was meant is always
+  decided by the usual DeepSeek model, also when you chose another one.
   The sound itself stays on the phone.
 - names from your list or contacts that sound like what you said
 - with learning on, a log of recent tasks for the review
@@ -100,6 +105,12 @@ Written to `Documents/script.txt`:
 - `ENCORE_CODE`: fetch a made-up key from the Mac using the code's text, without the camera
 - `ENCORE_CHECK`: with `ENCORE_CODE`, also have OpenRouter check that key
 - `ENCORE_WATCH`: measure the live screen video
+- `ENCORE_SHARE`: share the screen and check that the microphone goes on hearing. You have to allow Apple's panel
+- `ENCORE_CHANGE`: with `ENCORE_SCRIPT` or `ENCORE_ASK`, speak up during the task: `seconds|words`, one a line, or `seconds|stop`
+- `ENCORE_PACE`: time models on a made-up screen, one `model|service tier|reasoning effort` a line. Costs money
+
+Every task also writes how long its parts took to `Library/Application Support/Encore/timings.json`, the last 60 tasks. Only fixed words and
+numbers, never what was asked, typed or on screen.
 
 Other switches:
 

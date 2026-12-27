@@ -11,6 +11,9 @@ import NaturalLanguage
 
     @Published private(set) var speaking = false
     @Published private(set) var problem: String?
+    /// What it says, so its own voice isn't taken for the owner's.
+    private(set) var saying = ""
+    private(set) var ended: ContinuousClock.Instant?
     private let mouth = AVSpeechSynthesizer()
     private var engine: AVAudioEngine?
     private var player: AVAudioPlayerNode?
@@ -26,9 +29,10 @@ import NaturalLanguage
         stop()
         guard !text.isEmpty else { return then() }
         speaking = true
+        saying = text
         problem = nil
         work = Task {
-            defer { if !Task.isCancelled { speaking = false; then() } }
+            defer { if !Task.isCancelled { speaking = false; ended = .now; then() } }
             if UserDefaults.standard.bool(forKey: Self.cloud) {
                 do { return try await stream(text, keep: keep) } catch {
                     guard !Task.isCancelled else { return }

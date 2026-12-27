@@ -6,6 +6,7 @@ struct AskScreen: View {
     @ObservedObject var assistant: Assistant
     @ObservedObject var voice: Voice
     @ObservedObject var link: PhoneLink
+    @ObservedObject var share: ScreenShare
     let mind: () -> Mind?
     /// Pairing or installing is needed. `true` shows what installing does first.
     let setUp: (_ install: Bool) -> Void
@@ -105,7 +106,9 @@ struct AskScreen: View {
                     Button("Allow once") { assistant.reply("yes", to: q.id) }.buttonStyle(MainButton())
                     quiet("No") { assistant.reply(nil, to: q.id) }
                 case .paused:
-                    Button("Continue") { assistant.reply("yes", to: q.id) }.buttonStyle(MainButton())
+                    // Changing the request goes on with it, too.
+                    field("What should change?", $reply)
+                    Button(reply.isEmpty ? "Continue" : "Change") { if reply.isEmpty { assistant.reply("yes", to: q.id) } else { assistant.add(reply); reply = "" } }.buttonStyle(MainButton())
                     quiet("Stop") { assistant.stop() }
                 case .reply:
                     field("Your answer", $reply)
@@ -130,7 +133,7 @@ struct AskScreen: View {
     private var copyDetails: some View { quiet("Copy details") { UIPasteboard.general.string = assistant.details } }
     /// What Encore hears, as it is said.
     @ViewBuilder private var hearing: some View {
-        if voice.listening { Text(!voice.words.isEmpty ? voice.words : assistant.watching ? "Can’t hear you while it works" : "Listening").font(.small).foregroundStyle(voice.words.isEmpty ? Ink.quiet : Ink.text).frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 8) }
+        if voice.listening { Text(!voice.words.isEmpty ? voice.words : voice.deaf ? "Can’t hear you" : "Listening").font(.small).foregroundStyle(voice.words.isEmpty ? Ink.quiet : Ink.text).frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 8) }
     }
     @ViewBuilder private var ask: some View {
         switch voice.state {
@@ -140,7 +143,8 @@ struct AskScreen: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .overlay(alignment: .top) { Rectangle().fill(Ink.red).frame(height: 2) }
                     .overlay(alignment: .bottom) { Rule() }
-                Text(voice.deaf ? "iOS has silenced the microphone while something captures the screen. Stop any recording or sharing. If that doesn’t help, restart the iPhone." : "Stays on in other apps too, but can’t hear you during a task.").font(.small).foregroundStyle(Ink.quiet).frame(minHeight: 32)
+                Text(voice.deaf ? "iOS has silenced the microphone while something captures the screen. Stop any recording or sharing. If that doesn’t help, restart the iPhone." : sharing).font(.small).foregroundStyle(Ink.quiet).frame(minHeight: 32)
+                if share.state != .on { quiet("Share screen") { voice.begin(sharing: true) }.disabled(share.state == .asking || share.state == .starting) }
                 Button("Turn off") { voice.end() }.buttonStyle(MainButton())
             }
         case .preparing(let what):
@@ -149,6 +153,14 @@ struct AskScreen: View {
                 quiet("Cancel") { voice.end() }
             }
         case .off, .failed: write
+        }
+    }
+    private var sharing: String {
+        switch share.state {
+        case .on: "Stays on in other apps, also while Encore works. Speak up any time."
+        case .failed(let why): why
+        case .asking, .starting: "Choose “Share Screen” in Apple’s panel."
+        case .off: "Stays on in other apps. Encore works faster when you share your screen with it."
         }
     }
     private var write: some View {
@@ -161,7 +173,7 @@ struct AskScreen: View {
             }
             .frame(minHeight: 32)
             Button("Go") { go(words) }.buttonStyle(MainButton()).disabled(blank).opacity(blank ? 0.35 : 1)
-            quiet("Talk") { typing = false; if mind() == nil { openSettings() } else { voice.begin() } }
+            quiet("Talk") { typing = false; if mind() == nil { openSettings() } else { voice.begin(sharing: true) } }
         }
     }
     private var blank: Bool { words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }

@@ -1,8 +1,8 @@
 # Encore for iPhone: plan for the VPN version
 
 Status: steps 1 to 3 done. Step 4 (Encore's own VPN) waits; Clash Mi is used meanwhile. Steps 5 to 10 are
-built in part or in full, and none has fully passed its "Done when" test yet. Step 11 (change your mind in the middle) is planned,
-not started. Written 25 December 2026, updated 26 December.
+built in part or in full, and none has fully passed its "Done when" test yet. Step 11 (change your mind in the middle) is built,
+but not proven by voice yet. Written 25 December 2026, updated 26 December.
 
 **Goal:** Encore runs on the iPhone alone. You ask for something, it sees the screen, taps and types
 in other apps, and gets faster at things it has done before.
@@ -22,6 +22,8 @@ back to the phone, where Apple's developer controls carry them out. The VPN carr
 | Typing and pasting | Typing works in Settings' search. Pasting not seen yet |
 | Live screen video, also behind other apps | Works on the iPhone. It replaced pausing for screenshots |
 | Assistant loop, safety checks, second AI check | Work on the iPhone with the real AI. One run each: a multiplication in Calculator 13.5 s (was 27.3), a Bluetooth search in Settings 13.1 s (was 18.9) |
+| Opening an app without the AI | Works on the iPhone: 0.1 to 0.3 s once connected. Connecting takes about 1.7 s when Encore has just started |
+| Calculator task, 12 times 7 | One run: 8.1 s, of which 1.8 s connecting (was 13.5) |
 | Dynamic Island: progress, questions | Works on the iPhone. Its buttons haven't been pressed yet |
 | Installing Apple's control files from the phone | Connected and tested on the Mac, never run on an iPhone |
 | Voice and talk back | Built. Names work in real use; several cases not checked (step 8) |
@@ -206,7 +208,12 @@ The screens are built in this design.
 
 ## Step 11. Change your mind in the middle
 
-Planned on 26 December 2026, not started.
+Built on 26 December 2026. Works on the iPhone with scripted changes: "no, open Calculator" was open 0.9 s later and the waiting tap never
+happened, and "no, do not send it" stopped a made-up send. **Not proven yet: the same by voice, with another app in front.** Encore's
+microphone did get sound in every second while the screen was shared, but no recognised words were logged.
+
+What changed against the plan below: the microphone and a live picture do work together, with Apple's screen sharing instead of the developer
+picture. So there is nothing to win back at the end of a task.
 
 **Goal:** while Encore works, you can stop it, correct it, add something or ask for something else. It reacts at
 once and goes on from where it is, without starting over.
@@ -218,7 +225,7 @@ once and goes on from where it is, without starting over.
 | "And turn on Wi-Fi too" | Does both |
 | "Forget that, play some jazz" | Drops the first request and starts the new one from the current screen |
 
-### What is there now
+### What was there before
 
 `Assistant.add()` already passes your words to the AI as a correction. What is missing:
 

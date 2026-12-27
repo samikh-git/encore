@@ -10,6 +10,11 @@ struct Spoken: Equatable, Sendable {
         if !alike.isEmpty { out += " Names the owner uses that sound like parts of it: \(alike.joined(separator: ", "))." }
         return out
     }
+    /// Two parts of one sentence, with a pause between them.
+    func and(_ next: Spoken) -> Spoken {
+        func join(_ a: String, _ b: String) -> String { [a, b].filter { !$0.isEmpty }.joined(separator: " ") }
+        return Spoken(text: join(text, next.text), second: join(second.isEmpty ? text : second, next.second.isEmpty ? next.text : next.second), alike: alike + next.alike.filter { !alike.contains($0) })
+    }
 }
 
 /// Finds the names that sound like something in a sentence, however they were spelled.

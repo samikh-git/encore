@@ -13,6 +13,8 @@ enum Command: Equatable, Sendable {
     case type(String), paste(String)
     case press(Key, times: Int)
     case home
+    /// iOS's own gesture from the left edge. It touches nothing on the page, so it can't archive or delete a row.
+    case back
     case wait(Int)
     /// These end the task, or wait for the owner.
     case ask(String), answer(String), done(String), stuck(String)
@@ -54,6 +56,7 @@ enum Command: Equatable, Sendable {
             let times = words.count > 2 ? Int(words[2]) ?? 1 : 1
             return .press(key, times: key == .enter ? 1 : min(max(times, 1), 200))
         case "home" where words.count == 1: return .home
+        case "back" where words.count == 1: return .back
         case "wait": return .wait(min(max(Int(numbers.first ?? 1000), 200), 5000))
         case "ask" where !text.isEmpty: return .ask(text)
         case "answer" where !text.isEmpty: return .answer(text)
@@ -87,6 +90,7 @@ extension Command {
         case .press(.enter, _): "press return"
         case .press(.delete, let times): "press delete \(times)"
         case .home: "home"
+        case .back: "back"
         case .wait(let ms): "wait \(ms)"
         case .ask(let text): "ask \(quote(text))"
         case .answer: "answer"          // It may hold what the owner reads or got sent.
@@ -95,14 +99,17 @@ extension Command {
         }
     }
     /// How long the screen gets to start moving, and what it gets at least, in milliseconds. After that Encore sees for itself when it is still.
-    var settles: (least: Int, reacts: Int) {
+    /// `most`: a screen that never rests, such as one with a video, is looked at anyway.
+    var settles: (least: Int, reacts: Int, most: Int) {
         switch self {
-        case .openApp: (400, 900)
-        case .home: (250, 700)
-        case .tap, .hold, .find: (80, 350)
-        case .press(.enter, _): (150, 700)
-        case .swipe, .scroll, .type, .paste, .press: (60, 250)
-        default: (0, 0)
+        case .openApp: (350, 700, 900)
+        case .home: (250, 500, 700)
+        case .tap, .hold, .find, .back: (80, 300, 900)
+        case .press(.enter, _): (150, 600, 1200)
+        case .swipe, .scroll, .type, .paste, .press: (60, 250, 900)
+        default: (0, 0, 0)
         }
     }
+    /// iOS itself says whether this worked, so nobody has to look at the screen for it.
+    var confirmed: Bool { switch self { case .openApp, .home: true; default: false } }
 }

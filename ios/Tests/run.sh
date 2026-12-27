@@ -12,7 +12,7 @@ catalyst=(-typecheck -swift-version 5 -target "arm64-apple-ios$level-macabi" -sd
 { echo "import Foundation"; sed -n '/^struct OpenedApp/,/^}/p' PhoneControl/FlightDriver.swift; } >"$out/OpenedApp.swift"
 ( swiftc -swift-version 5 -o "$out/checks" Tests/main.swift "$out/OpenedApp.swift" Route/RecoveryRoute.swift \
     PhoneControl/{FlightFault,FlightSupport,FlightOpening,FlightPort,TapReceipt,ScreenPose,PairStore,LiveParts}.swift \
-    Brain/{Command,Safety,Words,Mind,Notes,Heard,Names,TalkBack}.swift && "$out/checks" ) & logic=$!
+    Brain/{Command,Safety,Words,Mind,Notes,Heard,Wish,Names,TalkBack}.swift && "$out/checks" ) & logic=$!
 # Xcode's own control files, under the names the mirror gives them, when this Mac has that version.
 ( python3 -I - "$out/assets" <<'PY' && export FLIGHT_TEST_ASSETS="$out/assets" || echo "Xcode's matching control files aren't here, so only made-up ones are checked"
 import pathlib, plistlib, shutil, sys

@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum Choice {
-    static let model = "encore.model", privately = "encore.privateProviders"
+    static let model = "encore.model", privately = "encore.privateProviders", fast = "encore.fastLane"
     /// What the Mac sent. The key replaces an earlier one only once OpenRouter has accepted it.
     static func keep(_ parcel: KeyTransfer.Parcel) async throws {
         try await OpenRouter.check(parcel.key)
@@ -13,7 +13,7 @@ enum Choice {
     static func mind() -> Mind? {
         guard let key = OpenRouter.vault.read().map({ String(decoding: $0, as: UTF8.self) }) else { return nil }
         let saved = UserDefaults.standard.string(forKey: model) ?? ""
-        return OpenRouter(key: key, model: saved.isEmpty ? OpenRouter.usualModel : saved, privately: UserDefaults.standard.bool(forKey: privately))
+        return OpenRouter(key: key, model: saved.isEmpty ? OpenRouter.usualModel : saved, privately: UserDefaults.standard.bool(forKey: privately), fast: UserDefaults.standard.bool(forKey: fast))
     }
 }
 
@@ -30,6 +30,7 @@ struct SettingsScreen: View {
     @State private var problem: String?
     @State private var scanning = false
     @AppStorage(Choice.model) private var model = ""
+    @AppStorage(Choice.fast) private var fast = false
     @AppStorage(Choice.privately) private var privately = false
     @AppStorage(NameBook.typed) private var typed = ""
     @AppStorage(NameBook.people) private var people = false
@@ -68,7 +69,7 @@ struct SettingsScreen: View {
             Text("Connect the AI").font(.title).padding(.top, 28).accessibilityAddTraits(.isHeader)
             Text("Encore uses your own OpenRouter account. If Encore on your Mac has your key, get it from there. Or copy it at OpenRouter and paste it here.")
                 .font(.lead).padding(.top, 8).padding(.bottom, 20)
-            fact("Leaves this iPhone", "While Encore works, pictures of your screen go to OpenRouter and the AI company behind the model.")
+            fact("Leaves this iPhone", "While Encore works, pictures of your screen go to OpenRouter and the AI company behind the model. With Talk on, the words it hears go to DeepSeek through OpenRouter too.")
             fact("Stays here", "Your key, in this iPhone’s Keychain. Password apps are never pictured.")
             Rule()
             SecureField("OpenRouter key", text: $key).font(.lead).textContentType(.none).autocorrectionDisabled().textInputAutocapitalization(.never)
@@ -150,6 +151,7 @@ struct SettingsScreen: View {
             }
             .frame(minHeight: 56)
             Rule()
+            if !model.isEmpty { SettingToggle("Fast lane", $fast, info: "Answers come sooner and usually cost twice as much. Not every model has one.") }
             SettingToggle("Private providers only", $privately, info: "Uses only companies that say they neither keep nor train on what they get. Some models may not work.")
             SettingRow("Get key from Mac") { scanning = true }
             SettingRow("Remove key") { removing = true }

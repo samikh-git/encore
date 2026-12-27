@@ -12,7 +12,8 @@ import UIKit
         || ProcessInfo.processInfo.environment["ENCORE_CODE"] != nil || ProcessInfo.processInfo.environment["ENCORE_WATCH"] != nil
         || ProcessInfo.processInfo.environment["ENCORE_HEAR"] != nil || ProcessInfo.processInfo.environment["ENCORE_SAY"] != nil
         || ProcessInfo.processInfo.environment["ENCORE_VOICES"] != nil
-        || ProcessInfo.processInfo.environment["ENCORE_EAR"] != nil }
+        || ProcessInfo.processInfo.environment["ENCORE_EAR"] != nil || ProcessInfo.processInfo.environment["ENCORE_SHARE"] != nil
+        || ProcessInfo.processInfo.environment["ENCORE_PACE"] != nil }
 
     private actor Script: Mind {
         var lines: [String]
@@ -124,6 +125,116 @@ import UIKit
         } catch { log("over \(error)") }
     }
 
+    /// Can Encore hear while it sees? Shares the screen, which the owner allows in Apple's panel, and measures the microphone in both
+    /// ways while other apps are in front and get tapped. Logs levels and counts, never words or pictures.
+    private static func share(_ assistant: Assistant) async {
+        guard let voice = assistant.voice else { return }
+        let log = assistant.log, share = ScreenShare(), before = voice.wanted
+        func ms(_ from: ContinuousClock.Instant) -> Int { Int((.now - from) / .milliseconds(1)) }
+        voice.log = log
+        share.hears = true
+        func watch(_ what: String, _ seconds: Int) async {
+            for _ in 0..<seconds {
+                let a = share.pictures?.pace
+                _ = share.pictures?.takeSounds()
+                try? await Task.sleep(for: .seconds(1))
+                let b = share.pictures?.pace, sounds = share.pictures?.takeSounds()
+                log("\(what): pictures \((b?.units ?? 0) - (a?.units ?? 0)), \(share.pictures.map { Int($0.late / .milliseconds(1)) } ?? -1) ms late, shared sound \(sounds?.heard ?? 0) of \(sounds?.count ?? 0), \(voice.health)")
+            }
+        }
+        do {
+            let driver = try await assistant.link.driver()
+            voice.begin()
+            await watch("microphone alone", 4)
+            let shared = await share.begin()
+            log("shared \(shared), \(share.state)")
+            guard shared, let pictures = share.pictures else { return log("over not shared") }
+            if let frame = pictures.frame { log("picture \(CVPixelBufferGetWidth(frame.pixels)) x \(CVPixelBufferGetHeight(frame.pixels)), kind \(CVPixelBufferGetPixelFormatType(frame.pixels))") }
+            try? await Task.sleep(for: .milliseconds(1500))   // Apple's panel goes away.
+            await watch("Encore in front", 3)
+            for app in ["com.apple.Preferences", "com.apple.calculator"] {
+                let began = ContinuousClock.now
+                guard let process = await driver.activate(app) else { log("\(app) didn't open"); continue }
+                let opened = ms(began)
+                while pictures.lastMove < began, ms(began) < 3000 { try? await Task.sleep(for: .milliseconds(5)) }
+                let first = ms(began)
+                while ContinuousClock.now - pictures.lastMove < .milliseconds(130), ms(began) < 4000 { try? await Task.sleep(for: .milliseconds(5)) }
+                log("\(app): opened \(opened) ms, first move seen \(first) ms, still \(ms(began)) ms")
+                await watch(app, 3)
+                for _ in 0..<3 {
+                    let t = ContinuousClock.now, sent = await driver.send(.swipe(CGPoint(x: 0.5, y: 0.6), CGPoint(x: 0.5, y: 0.45), milliseconds: 150), in: process)
+                    let done = ms(t)
+                    while pictures.lastMove < t, ms(t) < 700 { try? await Task.sleep(for: .milliseconds(5)) }
+                    log("   touch \(sent) \(done) ms, move seen \(pictures.lastMove >= t ? "\(ms(t)) ms" : "no")")
+                }
+                if let frame = pictures.frame {
+                    let t = ContinuousClock.now, look = Look.develop(frame.pixels, screen: UIScreen.main.nativeBounds.size, process: process, app: app)
+                    let made = ms(t), words = await look?.words?.value
+                    log("   look \(made) ms, with \(words?.count ?? -1) words \(ms(t)) ms")
+                }
+                await watch(app + " after touches", 2)
+            }
+            _ = await driver.activate(Bundle.main.bundleIdentifier ?? "")
+            await watch("back in Encore", 3)
+        } catch { log("failed \(error)") }
+        share.end()
+        if !before { voice.end() }
+        await assistant.link.close()
+        log("over")
+    }
+
+    /// How fast do models answer a made-up screen? One "model|service tier|reasoning effort" a line. Costs money, and shows nothing private.
+    private static func pace(_ lines: String, _ log: @escaping (String) -> Void) async {
+        guard let saved = Choice.mind() as? OpenRouter else { return log("over no key saved") }
+        log("chosen on this iPhone: \(saved.model), private \(saved.privately)")
+        let size = CGSize(width: 1206, height: 2622)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let drawn = UIGraphicsImageRenderer(size: size, format: format).image { paper in
+            UIColor.white.setFill(); paper.fill(CGRect(origin: .zero, size: size))
+            for (i, row) in ["Settings", "Search", "Airplane Mode", "Wi-Fi", "Bluetooth", "Cellular", "Battery", "General", "Accessibility", "Camera", "Display", "Sounds", "Focus"].enumerated() {
+                (row as NSString).draw(at: CGPoint(x: 90, y: 260 + i * 160), withAttributes: [.font: UIFont.systemFont(ofSize: 60)])
+            }
+        }
+        guard let png = drawn.pngData(), let look = Look.develop(png, process: 1, app: "com.apple.Preferences", reading: true), let jpeg = look.jpeg else { return log("over no picture") }
+        _ = await look.words?.value
+        log("picture \(Int(look.size.width)) x \(Int(look.size.height)), \(jpeg.count / 1024) KB")
+        let turns = [Turn(role: .system, text: Prompts.agent), Turn(role: .user, text: "REQUEST: Turn on Bluetooth\nScreenshot, \(Int(look.size.width)) x \(Int(look.size.height)) pixels:", picture: jpeg, words: await look.scene().listed(in: look.size))]
+        let heard = [Turn(role: .system, text: Prompts.meant), Turn(role: .user, text: #"{"heard": "Play some jazz", "second hearing": "", "Encore on screen": "no"}"#)]
+        let doubt = [Turn(role: .system, text: Prompts.judge), Turn(role: .user, text: #"USER REQUEST: "Turn on Bluetooth"\nACTION: {"app": "com.apple.Preferences", "action": "tap Bluetooth"}"#, picture: jpeg)]
+        for line in lines.split(separator: "\n") {
+            let parts = line.split(separator: "|", omittingEmptySubsequences: false).map(String.init), mind = OpenRouter(key: saved.key, model: parts[0], privately: saved.privately)
+            func time(_ name: String, _ turns: [Turn], _ tokens: Int, _ own: [String: Any]) async {
+                var extra = own.merging(["stream": true, "usage": ["include": true]]) { a, _ in a }
+                if parts.count > 1, !parts[1].isEmpty { extra["service_tier"] = parts[1] }
+                if parts.count > 2, !parts[2].isEmpty { extra["reasoning"] = ["effort": parts[2]] }
+                var request = URLRequest(url: URL(string: "https://openrouter.ai/api/v1/chat/completions")!, timeoutInterval: 40)
+                request.httpMethod = "POST"
+                request.setValue("Bearer \(mind.key)", forHTTPHeaderField: "Authorization")
+                request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                request.httpBody = try? JSONSerialization.data(withJSONObject: mind.body(turns, tokens: tokens, extra: extra))
+                let began = ContinuousClock.now
+                func ms() -> Int { Int((.now - began) / .milliseconds(1)) }
+                do {
+                    let (bytes, response) = try await URLSession.shared.bytes(for: request)
+                    let code = (response as? HTTPURLResponse)?.statusCode ?? 0, headers = ms()
+                    var first = -1, text = "", host = "", usage = ""
+                    for try await event in bytes.lines {
+                        guard event.hasPrefix("data:"), let piece = try? JSONSerialization.jsonObject(with: Data(event.dropFirst(5).utf8)) as? [String: Any] else { if code != 200 { text += event }; continue }
+                        host = piece["provider"] as? String ?? host
+                        if let u = piece["usage"] as? [String: Any] { usage = "in \(u["prompt_tokens"] ?? 0), out \(u["completion_tokens"] ?? 0), thinking \((u["completion_tokens_details"] as? [String: Any])?["reasoning_tokens"] ?? 0), $\(u["cost"] ?? 0)" }
+                        if let new = ((piece["choices"] as? [[String: Any]])?.first?["delta"] as? [String: Any])?["content"] as? String, !new.isEmpty { if first < 0 { first = ms() }; text += new }
+                    }
+                    log("\(line) \(name): \(code), headers \(headers), first word \(first), all \(ms()) ms, \(host), \(usage): \(text.prefix(90).replacingOccurrences(of: "\n", with: " / "))")
+                } catch { log("\(line) \(name): failed after \(ms()) ms") }
+            }
+            for _ in 0..<3 { await time("step", turns, 768, ["reasoning": ["enabled": false]]) }
+            for _ in 0..<2 { await time("meant", heard, 60, ["reasoning": ["enabled": false], "response_format": ["type": "json_object"]]) }
+            await time("check", doubt, 1200, ["reasoning": ["effort": "low"], "response_format": ["type": "json_object"]])
+        }
+        log("over")
+    }
+
     static func run(_ assistant: Assistant) async {
         let environment = ProcessInfo.processInfo.environment, file = URL.documentsDirectory.appending(path: "script.txt")
         let began = ContinuousClock.now
@@ -154,6 +265,20 @@ import UIKit
             return
         }
         if environment["ENCORE_WATCH"] != nil { return await watch(assistant) }
+        if environment["ENCORE_SHARE"] != nil { return await share(assistant) }
+        if let models = environment["ENCORE_PACE"] { return await pace(models, assistant.log) }
+        // "2.5|no, the other one": the owner speaks up that many seconds after the start.
+        if let changes = environment["ENCORE_CHANGE"] {
+            for change in changes.split(separator: "\n") {
+                let parts = change.split(separator: "|", maxSplits: 1).map(String.init)
+                guard parts.count == 2, let after = Double(parts[0]) else { continue }
+                Task {
+                    try? await Task.sleep(for: .seconds(after))
+                    assistant.log("OWNER: \(parts[1])")
+                    if parts[1] == "stop" { assistant.stop() } else { assistant.add(parts[1]) }
+                }
+            }
+        }
         // Does the microphone keep working around Encore's own voice? Nothing that is heard is written down.
         if environment["ENCORE_EAR"] != nil, let voice = assistant.voice {
             let before = voice.wanted, log = assistant.log
@@ -170,7 +295,7 @@ import UIKit
                 for _ in 0..<40 where assistant.busy {
                     try? await Task.sleep(for: .seconds(1))
                     if case .asking(let q) = assistant.phase { asked += 1; log("question: \(voice.health)"); if asked == 9 { assistant.reply("the first", to: q.id) } }
-                    else { log("working, watching \(assistant.watching): \(voice.health)") }
+                    else { log("working, shared \(assistant.share.state == .on): \(voice.health)") }
                 }
                 await watch("after", 9)
                 voice.end()

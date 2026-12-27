@@ -137,6 +137,7 @@ func routing(_ model: String) -> (limited: Bool, tier: String?) {
 }
 check("usual model has a price limit", routing(OpenRouter.usualModel) == (true, nil))
 check("a chosen model has none", routing("openai/gpt-6.1-terra") == (false, "default"))
+check("the fast lane only when wanted", OpenRouter(key: "k", model: "a/b", fast: true).body([], tokens: 5, extra: [:])["service_tier"] as? String == "fast" && OpenRouter(key: "k", fast: true).body([], tokens: 5, extra: [:])["service_tier"] == nil)
 check("picture sent", ((sent["messages"] as? [[String: Any]])?.first?["content"] as? [Any])?.count == 2)
 check("reply read", OpenRouter.text(Data(#"{"choices":[{"message":{"content":"home"}}]}"#.utf8)) == "home" && OpenRouter.text(Data("{}".utf8)) == nil)
 
@@ -255,6 +256,47 @@ check("a silenced microphone is noticed", {
     for _ in 0..<9 { _ = talking.check(sound: true, captured: true) }
     return start && back && !quietRoom.deaf && !talking.deaf
 }())
+
+// Requests that need no AI.
+check("plain requests are read", Direct.read("Open Gmail.") == .open(["Gmail"], then: nil) && Direct.read(". Go back to my home screen.") == .home && Direct.read("go home") == .home && Direct.read("Home screen, please") == .home
+    && Direct.read("Please open Notes and write milk") == .open(["Notes"], then: "write milk"))
+check("an app's other names", Direct.names("my Apple Music app").contains("Music") && Direct.names("Formula One") == ["Formula One", "Formula 1"] && Direct.names("Gmail") == ["Gmail"])
+check("other requests go to the AI", ["Play some jazz", "Go back", "What's on my home screen?", "Home improvement ideas", "", "Text Mom I'm home", "Reopen it"].allSatisfy { Direct.read($0) == nil })
+
+// Changing one's mind.
+var wish = Wish("Send Anna the photo. " + String(repeating: "word ", count: 200))
+check("the check sees the request", wish.forCheck.hasPrefix("Send Anna") && wish.forCheck.count <= 600)
+wish.add("to Ben instead"); wish.add("no, don't send it")
+check("the newest wish is never cut off", wish.forCheck.hasPrefix("NEWEST, overrules what came before: no, don't send it") && wish.forCheck.contains("BEFORE: Send Anna") && wish.forCheck.count < 700)
+check("a correction is known at once", ["No, the other one", "wait", "Actually, make it Friday", "I meant Ben", "Don't send it", "never mind"].allSatisfy(Heard.isChange) && !["Nothing", "Notes", "and then play it", "The weather is nice"].contains(where: Heard.isChange))
+check("an open sentence gets more time", ["Play Opus 25 by.", "Send it to", "Play Chopin, Op.."].allSatisfy { Heard.hangs($0) && Heard.patience($0, busy: false) > 1500 } && !Heard.hangs("Open Gmail.") && !Heard.hangs(""))
+check("plain ones and stop get less", Heard.patience("stop", busy: true) < 300 && Heard.patience("Open Gmail", busy: false) <= 400 && Heard.patience("Find a good pizza place", busy: false) == 700 && Heard.patience("Open Gmail and", busy: false) > 1500)
+check("Encore's own voice isn't the owner", Heard.echoes("shall I send it to Anna", "Shall I send it to Anna?") && !Heard.echoes("no send it to Ben please", "Bluetooth is on.") && Heard.echoes("", "x"))
+
+check("yes by voice is no permission", ["Yes.", "okay", "Go ahead", "yes please"].allSatisfy(Heard.agrees) && !["Yes but to Ben", "No", "Oklahoma", ""].contains(where: Heard.agrees))
+check("two parts of a sentence belong together", Spoken(text: "Text Anna", second: "Text Hannah", alike: ["Anna"]).and(Spoken(text: "I'm late", alike: ["Anna", "Ben"])) == Spoken(text: "Text Anna I'm late", second: "Text Hannah I'm late", alike: ["Anna", "Ben"]))
+check("timings hold no words of the owner", {
+    let file = FileManager.default.temporaryDirectory.appending(path: "encore-timings-\(UUID().uuidString).json")
+    defer { try? FileManager.default.removeItem(at: file) }
+    for i in 0..<(Trace.most + 3) { var t = Trace(spoken: true, model: "m\(i)"); t.add("look", 40); t.save(to: file) }
+    let all = (try? JSONDecoder().decode([Trace].self, from: Data(contentsOf: file))) ?? []
+    return all.count == Trace.most && all.last?.model == "m\(Trace.most + 2)" && all.last?.marks.first?.took == 40
+}())
+
+// Fewer checks, but none less where it matters.
+func page(_ words: [String], app: String = "com.apple.Music") -> Surface { Surface(app: app, words: words.enumerated().map { ScreenWord(text: $1, box: CGRect(x: 0.05, y: 0.05 * Double($0), width: 0.2, height: 0.02)) }) }
+let icon = CGPoint(x: 0.9, y: 0.9), songs = ["Library", "Home", "Radio", "Jazz"]
+func iconTap(_ said: String, _ scene: Surface) -> Risk { Safety.assess(.tap(.zero, said), scene: scene, at: icon).risk }
+check("a named icon on a calm screen is free", iconTap("play button", page(songs)) == .allow && iconTap("search icon", page(songs)) == .allow)
+check("a risky or nameless icon isn't", iconTap("send", page(songs)) == .send && iconTap("trash", page(songs)) == .review && iconTap("", page(songs)) == .review && iconTap("buy", page(songs)) == .ask)
+check("no icon is free on a screen about money, messages or deleting", [["Total", "Your cart"], ["Buy Now"], ["Send"], ["Delete"], ["Enter Password"], ["Reply"]].allSatisfy { iconTap("arrow", page(songs + $0)) == .review }
+    && iconTap("arrow", page(songs, app: "net.whatsapp.WhatsApp")) == .review && iconTap("arrow", page([])) == .review && iconTap("arrow", Surface(app: "a", words: nil)) == .review)
+check("searching needs no check", Safety.assess(.press(.enter, times: 1), scene: page(songs)).risk == .allow && Safety.assess(.press(.enter, times: 1), scene: page(songs + ["Place order"])).risk == .review
+    && Safety.assess(.press(.enter, times: 1), scene: page(songs, app: "com.apple.MobileSMS")).risk == .send)
+check("going back is free, a sideways swipe on a page isn't", Command.read("back") == .back && Safety.assess(.back, scene: page(songs, app: "com.google.Gmail")).risk == .allow
+    && Safety.assess(.swipe(.zero, .zero), scene: page(songs), at: CGPoint(x: 0.5, y: 0.5), to: CGPoint(x: 0.9, y: 0.5)).risk == .review
+    && Safety.assess(.swipe(.zero, .zero), scene: page(songs, app: Surface.home), at: CGPoint(x: 0.9, y: 0.5), to: CGPoint(x: 0.1, y: 0.5)).risk == .allow)
+check("only what iOS confirms may end unseen", Command.openApp("x").confirmed && Command.home.confirmed && !Command.back.confirmed && !Command.find("x").confirmed && !Command.type("x").confirmed)
 
 print(failures == 0 ? "All checks passed" : "\(failures) failed")
 exit(failures == 0 ? 0 : 1)

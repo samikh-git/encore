@@ -19,7 +19,7 @@ import SwiftUI
         WindowGroup {
             Group {
                 switch page {
-                case .ask: AskScreen(assistant: assistant, voice: voice, link: assistant.link, mind: Choice.mind, setUp: setUp, openSettings: { page = .settings })
+                case .ask: AskScreen(assistant: assistant, voice: voice, link: assistant.link, share: assistant.share, mind: Choice.mind, setUp: setUp, openSettings: { page = .settings })
                 case .settings: SettingsScreen(testTap: { setUp(false) }, memory: { page = .memory }, names: voice.names, talkBack: { page = .voice }, close: { page = .ask })
                 case .memory: MemoryScreen(learner: assistant.learner) { page = .settings }
                 case .voice: VoiceScreen(voice: voice, speaker: voice.speaker) { page = .settings }

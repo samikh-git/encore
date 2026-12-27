@@ -37,6 +37,14 @@ import SwiftUI
     let names = NameBook()
     /// On, or about to be: the sound belongs to the microphone.
     var active: Bool { reading != nil }
+    /// The owner is saying something, or it isn't clear yet whether it was meant for Encore.
+    var ownerTalks: Bool { !words.isEmpty || asking != nil }
+    /// These words began while Encore was speaking.
+    private var overVoice = false
+    /// When the last new word came.
+    private var lastWord: ContinuousClock.Instant?
+    /// Asked for with Talk: once the microphone runs, the owner is asked to share the screen.
+    private var wantsShare = false
     #if DEBUG
     var log: (String) -> Void = { _ in }
     /// How it is going, without a word of what was heard.
@@ -74,7 +82,10 @@ import SwiftUI
         close(keepIsland: true)
         state = .preparing("Paused while the microphone is in use")
     }
-    func begin() {
+    /// `sharing`: also ask for the screen, so Encore can see and hear at once. iOS asks each time, so only after a tap on Talk.
+    func begin(sharing: Bool = false) {
+        if sharing { wantsShare = true }
+        if state == .on { askForScreen() }
         guard state != .on, reading == nil else { return }
         wanted = true
         speaker.stop()   // A sample playing without the microphone would take the sound away when it ends.
@@ -107,6 +118,7 @@ import SwiftUI
     func end() {
         wanted = false
         close()
+        assistant?.share.end()
         state = .off
     }
     private func close(keepIsland: Bool = false) {
@@ -120,24 +132,11 @@ import SwiftUI
         if assistant?.busy != true, let island { Task { await island.end("Stopped listening", loud: false) } }
         island = nil
     }
-    /// A microphone that hears keeps the live picture from starting. It steps aside for that moment, while Encore is in front.
-    private var aside = false
-    func stepAside() {
-        guard listening, !aside else { return }
-        aside = true
-        engine.stop()
-    }
-    func comeBack() {
-        guard aside else { return }
-        aside = false
-        hearing = Deafness()
-        if listening { keepAlive() }
-    }
     /// The microphone can stop without a word, when the sound is taken away or changes. Then everything starts afresh.
     private func keepAlive() {
-        guard !aside else { return }
         let sound = Ear.sounded.withLock { s in defer { s = false }; return s }
-        let captured = UIApplication.shared.connectedScenes.contains { ($0 as? UIWindowScene)?.traitCollection.sceneCaptureState == .active }
+        // Encore's own sharing leaves the microphone alone.
+        let captured = assistant?.share.pictures == nil && UIApplication.shared.connectedScenes.contains { ($0 as? UIWindowScene)?.traitCollection.sceneCaptureState == .active }
         let back = hearing.check(sound: sound, captured: captured)
         if deaf != hearing.deaf { deaf = hearing.deaf }
         guard listening, back || !engine.isRunning, let analyzer else { return }
@@ -167,7 +166,14 @@ import SwiftUI
         analyzer = nil
         (settled, loose, settled2, loose2, words) = ("", "", "", "", "")
         (heardTo, used) = (.zero, .zero)
-        (deaf, hearing, aside) = (false, Deafness(), false)
+        (deaf, hearing) = (false, Deafness())
+        lastWord = nil
+    }
+
+    private func askForScreen() {
+        guard wantsShare else { return }
+        wantsShare = false
+        Task { [weak assistant] in _ = await assistant?.share.begin() }
     }
 
     private struct Trouble: Error { let words: String }
@@ -221,6 +227,7 @@ import SwiftUI
         try await analyzer.start(inputSequence: stream)
         if island == nil { island = Island(); await island?.show("Listening", number: 0) }
         state = .on
+        askForScreen()
         let other = Task { [weak self] in
             guard let second else { return }
             for try await result in second.results {
@@ -236,62 +243,106 @@ import SwiftUI
             heardTo = max(heardTo, result.range.end)
             let text = String(result.text.characters)
             if result.isFinal { settled += text; loose = "" } else { loose = text }
-            words = (settled + loose).trimmingCharacters(in: .whitespacesAndNewlines)
+            let now = (settled + loose).trimmingCharacters(in: .whitespacesAndNewlines)
+            if words.isEmpty, !now.isEmpty { Choice.mind()?.wake(); assistant?.forgetAhead(); if assistant?.busy != true { assistant?.link.warm() } }
+            // The final version of the same words, with better commas, is no reason to wait again.
+            func bare(_ text: String) -> String { plain(text).filter { $0.isLetter || $0.isNumber } }
+            let new = bare(now) != bare(words)
+            if new { lastWord = .now }
+            if words.isEmpty { overVoice = speaker.speaking || speaker.ended.map { .now - $0 < .milliseconds(600) } == true }
+            words = now
+            guard new || pausing == nil else { continue }
+            if !speaker.speaking { assistant?.getAhead(now) }
             pause()
         }
     }
 
-    /// The owner has finished once nothing new comes for a moment. A lone "stop" counts sooner.
+    /// The owner has finished once nothing new comes for a moment. How long depends on what was said: see `Heard.patience`.
     private func pause() {
         pausing?.cancel()
         guard !words.isEmpty else { return }
         pausing = Task {
             let short = meaning == .stop
-            do { try await Task.sleep(for: .milliseconds(short ? 300 : 800)) } catch { return }
+            do { try await Task.sleep(for: .milliseconds(Heard.patience(words, busy: assistant?.busy == true))) } catch { return }
             if !short {
                 try? await analyzer?.finalize(through: nil)   // Brings the last words of both readers, which can start this again.
-                do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
+                let limit = ContinuousClock.now + .milliseconds(300)
+                while !loose.isEmpty || !loose2.isEmpty, .now < limit { do { try await Task.sleep(for: .milliseconds(20)) } catch { return } }
             }
-            let now = meaning, second = (settled2 + loose2).trimmingCharacters(in: .whitespacesAndNewlines)
+            let now = meaning, second = (settled2 + loose2).trimmingCharacters(in: .whitespacesAndNewlines), said = words
             used = heardTo
             (settled, loose, settled2, loose2, words) = ("", "", "", "", "")
-            act(now, second)
+            act(now, second, said)
         }
     }
     private var meaning: Heard { Heard.read(words, busy: assistant?.busy == true) }
-    private func act(_ heard: Heard, _ second: String) {
+    private func act(_ heard: Heard, _ second: String, _ said: String) {
         guard let assistant else { return }
-        // What Encore says itself may slip through. Only "stop" counts then.
-        if speaker.speaking { if heard == .stop { speaker.stop(); assistant.stop() }; return }
+        // What Encore says itself may slip through. Anything else is the owner cutting in.
+        if overVoice, heard != .stop, Heard.echoes(said, speaker.saying) { return }
+        if speaker.speaking { speaker.stop() }
         func spoken(_ words: String) -> Spoken { Spoken(text: words, second: second, alike: Names.heard(in: [words, second], from: names.all)) }
         switch heard {
-        case .stop: asking?.cancel(); waiting = nil; assistant.stop()
-        case .add(let words): assistant.add(words, hint: spoken(words).hint)
+        case .stop: forget(); assistant.stop()
+        case .add(let words): change(spoken(words), sure: Heard.isChange(words) || Heard.read(said, busy: false) == .start(words, called: true))
         case .start(let words, let called): begin(spoken(words), called)
         case .nothing: break
         }
     }
+    private func forget() { asking?.cancel(); (asking, waiting) = (nil, nil) }
+    /// Something said while Encore works. A clear correction counts at once. For the rest the AI says whether it was meant for Encore,
+    /// while the task goes on, so talk nearby doesn't disturb it. An answer to Encore's question needs no check.
+    private func change(_ new: Spoken, sure: Bool) {
+        guard let assistant, let mind = Choice.mind() else { return }
+        asking?.cancel()
+        var said = new
+        if let first = waiting { said = first.and(new) }
+        waiting = said
+        let task = assistant.request
+        var answering = false
+        if case .asking(let question) = assistant.phase {
+            answering = question.kind != .approve
+            // Permission is only given by hand, since anyone nearby can say yes.
+            if question.kind == .approve, Heard.agrees(said.text) { return forget() }
+        }
+        if sure || answering { forget(); return assistant.add(said.text, hint: said.hint) }
+        asking = Task {
+            // Without an answer it counts: the assistant itself ignores what has nothing to do with it.
+            let reply = try? await mind.quick(Prompts.change, Self.json(["task": String(task.prefix(300)), "heard": String(said.text.prefix(600)), "second hearing": String(said.second.prefix(600))]))
+            guard !Task.isCancelled else { return }
+            forget()
+            guard reply.map(isMeant) ?? true else { return }
+            if assistant.busy { assistant.add(said.text, hint: said.hint) } else { assistant.start(said.text, mind: mind, spoken: true, hint: said.hint) }
+        }
+    }
+    private static func json(_ facts: [String: String]) -> String { String(decoding: (try? JSONSerialization.data(withJSONObject: facts)) ?? Data(), as: UTF8.self) }
     /// The microphone is always on, so the AI first says whether this was meant for Encore. Meanwhile Encore already connects.
     private func begin(_ new: Spoken, _ called: Bool) {
         guard let assistant, let mind = Choice.mind() else { return }
         asking?.cancel()
         var said = new
         // A pause in the middle of a sentence: both parts belong together.
-        if let first = waiting { said = Spoken(text: first.text + " " + new.text, second: first.second + " " + new.second, alike: first.alike + new.alike.filter { !first.alike.contains($0) }) }
+        if let first = waiting { said = first.and(new) }
         waiting = said
         assistant.link.warm()
         asking = Task {
+            // "Open Gmail" is meant, and does no harm if it wasn't. "Open the window" isn't: there is no such app.
             var meant = called
+            switch Direct.read(said.text) {
+            case .home: meant = true
+            case .open(let names, then: nil): if !meant { meant = await assistant.has(names) }
+            default: break
+            }
             if !meant {
                 let facts = ["heard": String(said.text.prefix(600)), "second hearing": String(said.second.prefix(600)),
                              "Encore on screen": UIApplication.shared.applicationState == .active ? "yes" : "no"]
-                let data = (try? JSONSerialization.data(withJSONObject: facts)) ?? Data()
-                meant = isMeant((try? await mind.quick(Prompts.meant, String(decoding: data, as: UTF8.self))) ?? "")
+                meant = isMeant((try? await mind.quick(Prompts.meant, Self.json(facts))) ?? "")
             }
             guard !Task.isCancelled else { return }
-            waiting = nil
+            let quiet = lastWord.map { Int((.now - $0) / .milliseconds(1)) }
+            forget()
             guard meant else { return }
-            if assistant.busy { assistant.add(said.text, hint: said.hint) } else { assistant.start(said.text, mind: mind, spoken: true, hint: said.hint) }
+            if assistant.busy { assistant.add(said.text, hint: said.hint) } else { assistant.start(said.text, mind: mind, spoken: true, hint: said.hint, quietFor: quiet) }
         }
     }
 
