@@ -72,7 +72,28 @@ to Raindrop's own servers. Workshop shows real tasks as `encore.iphone` and scri
 runs until the Mac fetched the run; `seconds` has the real one. Turning Keep runs off, or erasing the memory, deletes the runs on the
 iPhone, not those already in Workshop.
 
-## Build
+## Install
+
+On a Mac with Xcode 27, from the project folder:
+
+    ./install.sh iphone
+
+`install.sh` in this folder does the work. It asks first and builds afterwards:
+
+1. waits for your iPhone, and says what to do about the cable, Trust and Developer Mode
+2. takes the Apple team from Xcode, or opens Xcode so you can sign in. It gives Encore an id of its own for that team, in `Local.xcconfig`
+3. gets Rust and XcodeGen into `~/.encore` if they are missing
+4. builds the version without Encore's own VPN and installs it
+5. opens Clash Mi's page in the App Store, then sends Clash Mi a profile that returns 10.7.0.1 to the phone
+6. opens Encore, which does the pairing and asks for the key
+
+Run it again to update, or when a free account's 7 days are over. The team, the id and what Encore saved stay. It never starts an Encore that was
+already installed, because that could cut off a task. The build log is `build/install.log`.
+
+Tested with stand-ins for Apple's tools (`tests/test_install.py`), and in parts for real: finding the iPhone and the team, and the unsigned build.
+A whole install on a real iPhone, and sending the profile to Clash Mi, haven't been tried.
+
+## Build by hand
 
 Needs an iPhone on iOS 27 in Developer Mode, macOS 26.6 or later, Xcode 27, Rust and XcodeGen.
 

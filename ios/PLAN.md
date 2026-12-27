@@ -1,6 +1,6 @@
 # Encore for iPhone: plan for the VPN version
 
-Status: steps 1 to 3 done. Step 4 (Encore's own VPN) waits; Clash Mi is used meanwhile. Steps 5 to 10 are
+Status: steps 1 to 3 done. Step 4 (Encore's own VPN) waits; Clash Mi is used meanwhile. Step 12 (sharing) waits for it. Steps 5 to 10 are
 built in part or in full, and none has fully passed its "Done when" test yet. Step 11 (change your mind in the middle) is built,
 but no spoken interruption inside a running task has been recorded yet. Written 25 December 2026, updated 27 December.
 
@@ -36,7 +36,8 @@ back to the phone, where Apple's developer controls carry them out. The VPN carr
 1. **VPN: settled for now.** We tried the free route first (a free account and the Clash Mi VPN app), and it
    worked: 10 of 10 runs. Encore keeps using Clash Mi, and its own VPN comes later. Still open: when to pay
    Apple's $99 membership, which Encore's own VPN needs.
-2. **Who can use it.** This plan assumes only you. Sharing through TestFlight would be a later project.
+2. **Who can use it.** Steps 1 to 11 assume only you. After that a small group you approve, through AppDrop (step 12). Not the App
+   Store or public TestFlight: Apple's rules allow only public APIs used as intended, and VPN apps only from organizations.
 
 ## Step 1. Get ready
 
@@ -322,6 +323,40 @@ in 10 of 10, and step 8's test (start, correct and stop by voice) passes.
 - Noticing that you touch the screen yourself. Encore sees only that the app or the picture changed. Open Encore
   to pause it.
 - Two tasks at the same time. A new wish joins the running task or replaces it.
+
+## Step 12. Share it with a few people
+
+Not started. Needs step 4 first: Encore's own VPN and Apple's $99 membership. Until then, others can build Encore for their own iPhone
+with `./install.sh iphone`.
+
+[AppDrop](https://docs.appdrop.app/) shares an iPhone app with a link. Researched on 27 December 2026 from its documentation and the code
+of its website. No Encore build has been uploaded or installed through it.
+
+| Who signs | Encore's VPN | Dynamic Island | Lasts |
+|---|---|---|---|
+| You, and you approve each iPhone | Should work | Yes | Up to a year |
+| The recipient, paid Apple account | Yes | Yes | About a year |
+| The recipient, free Apple account | No, AppDrop refuses the app | No | 7 days |
+
+**Choice:** you sign and approve each iPhone. Recipients need no Apple account. Apple normally allows 100 iPhones a year this way. AppDrop's
+website has this, its documentation doesn't mention it, so try it before counting on it.
+
+Before anyone gets the link:
+
+- **Names of background tasks.** AppDrop changes the bundle id when the recipient signs, and may when you do. `TaskHold.swift` and
+  `SelfPair.swift` make their names from the running id, while the allowed names are fixed when Encore is built. If the two differ, pairing
+  and long tasks can fail. Read the allowed names from the app's Info.plist instead, with a test.
+- **Two VPNs.** iOS runs one at a time, and AppDrop installs and updates through its own. Check that Encore's VPN and AppDrop's can take
+  turns, and tell people that updates wait until AppDrop's is on.
+- **Your signing key.** Approving iPhones yourself gives AppDrop's server an App Store Connect key. Use one made only for this, and revoke it
+  when you stop.
+- **First start.** Recipients still need iOS 27, Developer Mode, pairing and their own OpenRouter key. Try it with someone who hasn't
+  seen Encore.
+- AppDrop was announced as an alpha. Keep the build it was given, so another way of sharing stays possible.
+
+Order: one build on a second iPhone, then 5 to 10 people.
+
+**Done when:** someone else installs Encore from the link, without a Mac or your help, finishes one task, and gets an update.
 
 ## Known limits
 
